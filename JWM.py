@@ -671,6 +671,24 @@ class JWM:
         return [c for c in self._visible_clients()
                 if c.monitor == monitor and not c.floating and not c.fullscreen]
 
+    def _onde_dividir(self, tree: Arvore, area, orient):
+        """(folha, orientação) onde uma janela nova cabe respeitando MIN_W/MIN_H; (False, None) se não cabe."""
+        def cabe(r, o):
+            return (r[2] - GAP) // 2 >= MIN_W if o == "h" else (r[3] - GAP) // 2 >= MIN_H
+        if not tree.folhas:
+            return None, "h"
+        # 1º a janela focada, depois as maiores
+        cand = [self.active] if self.active in tree.folhas else []
+        cand += sorted((w for w in tree.folhas if w not in cand),
+                       key=lambda w: -(tree.folhas[w].rect[2] * tree.folhas[w].rect[3]))
+        for w in cand:
+            r = tree.folhas[w].rect
+            prefer = orient or ("h" if r[2] >= r[3] else "v")
+            for o in (prefer, "v" if prefer == "h" else "h"):
+                if cabe(r, o):
+                    return w, o
+        return False, None
+
     def _sync_tree(self, monitor: int, ids: list[int], area: tuple[int, int, int, int]) -> Arvore:
         """Deixa a árvore deste monitor/workspace com exatamente as janelas `ids`.
         Quem saiu (fechou, virou flutuante, mudou de workspace/monitor) é removido e o espaço volta
@@ -680,16 +698,17 @@ class JWM:
         wanted = set(ids)
         for wid in [w for w in tree.ids() if w not in wanted]:
             tree.remover(wid)
+        self._sem_lugar = []
         for wid in ids:
             if wid in tree:
                 continue
             tree.layout(*area, GAP, MIN_W, MIN_H)               # atualiza os retângulos antes de dividir
-            alvo = self.active if self.active in tree else None
             orient = ws.next_orient
+            alvo, orient = self._onde_dividir(tree, area, orient)
+            if alvo is False:                                   # nenhuma folha comporta outra janela
+                self._sem_lugar.append(wid)
+                continue
             ws.next_orient = None
-            if orient is None:
-                r = tree.folhas[alvo].rect if alvo in tree.folhas else area
-                orient = "h" if r[2] >= r[3] else "v"
             tree.inserir(wid, alvo, orient)
         return tree
 
@@ -709,6 +728,13 @@ class JWM:
             ax, ay = mx + OUTER, area_y + OUTER
             aw, ah = max(MIN_W, mw - 2 * OUTER), max(MIN_H, area_h - 2 * OUTER)
             tree = self._sync_tree(monitor_index, [c.wid for c in tile], (ax, ay, aw, ah))
+            for wid in self._sem_lugar:               # não coube no mosaico: vira flutuante, centralizada
+                c = self.clients[wid]
+                w, h = min(mw, max(MIN_W, mw * 3 // 5)), min(mh - bot, max(MIN_H, mh * 2 // 3))
+                c.geom = (mx + (mw - w) // 2, my + (mh - bot - h) // 2, w, h)
+                c.floating = True
+                log.info("sem espaço no mosaico: 0x%x virou flutuante", wid)
+            tile = [c for c in tile if c.wid not in self._sem_lugar]
             if full:
                 self._place(full, mx, my, mw, mh, border=0)
             elif tile:
