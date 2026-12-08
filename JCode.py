@@ -134,6 +134,7 @@ MIN_CHARS_AUTOCOMPLETE = 2        # só sugere a partir de N letras (1 = como an
 MAX_SUGESTOES = 50                # teto de itens no menu de autocomplete
 LIMITE_ARQUIVO_BYTES = 30 * 1024 * 1024
 LIMITE_SINTAXE_CHARS = 400_000    # acima disso não roda ast.parse (segura a GIL)
+ANALISE_INICIAL_MAX_CHARS = 120_000  # acima disso a 1ª análise vai pra thread (abre sem travar)
 LIMITE_ANALISE_CHARS = 2_000_000  # acima disso nem identificadores/sumário
 LIMITE_SYNC_LEXER_LINHAS = 2000   # acima disso o realce não relê o arquivo desde o início
 ANALISE_DEBOUNCE_BASE = 0.3       # segundos de pausa antes de analisar
@@ -1058,9 +1059,12 @@ def editar(arg_caminho: str) -> None:
 
     # ── Estado ────────────────────────────────────────────────────────────────
     analise = {"indice": sorted(palavras_linguagem), "erro": None, "desativada": False, "perfil": None}
-    inicial = analisar_documento(texto, extensao, palavras_linguagem, 0)
-    analise.update(indice=inicial.indice, erro=inicial.erro_sintaxe, desativada=inicial.desativada,
-                   perfil=inicial.perfil)
+    # Arquivo grande: o editor abre na hora e a análise roda na thread logo depois (iniciar_vigia).
+    analise_adiada = len(texto) > ANALISE_INICIAL_MAX_CHARS
+    if not analise_adiada:
+        inicial = analisar_documento(texto, extensao, palavras_linguagem, 0)
+        analise.update(indice=inicial.indice, erro=inicial.erro_sintaxe, desativada=inicial.desativada,
+                       perfil=inicial.perfil)
 
     texto_salvo = [texto]
     salvamento = {
@@ -1926,6 +1930,8 @@ def editar(arg_caminho: str) -> None:
         criar = getattr(app, "create_background_task", None)
         if criar is not None:
             criar(vigiar_pedidos())
+        if analise_adiada:
+            agendar_analise()
 
     # ── Análise em segundo plano ──────────────────────────────────────────────
     # A digitação só faz trabalho O(1): marca a versão e agenda. Parse, índice de
