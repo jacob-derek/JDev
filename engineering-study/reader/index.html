@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f5f3ee">
+  <link rel="manifest" href="/engineering-study/reader/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>JDev Engineering Study</title>
   <link rel="stylesheet" href="/engineering-study/reader/reader.css">
 </head>
@@ -22,9 +25,17 @@
     <button class="search-trigger" id="search-trigger" aria-label="Search the study">
       <span aria-hidden="true">⌕</span><span class="search-label">Search the study</span><kbd>⌘ K</kbd>
     </button>
+    <button class="icon-button reader-settings-trigger" id="reader-settings-trigger" aria-label="Reading settings" title="Reading settings">Aa</button>
     <button class="icon-button theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch theme"><span aria-hidden="true">◐</span></button>
   </header>
 
+  <section class="reader-settings" id="reader-settings" aria-label="Reading settings" hidden>
+    <div class="settings-head"><strong>Reading settings</strong><button id="reader-settings-close" class="icon-button" aria-label="Close settings">×</button></div>
+    <label>Text size <span id="font-size-value">18 px</span><input id="font-size-slider" type="range" min="15" max="27" step="1" value="18"></label>
+    <label>Text width <span id="reading-width-value">760 px</span><input id="reading-width-slider" type="range" min="560" max="1000" step="20" value="760"></label>
+    <div class="settings-actions"><button id="reading-mode-toggle">Focus reading</button><button id="sepia-toggle">Sepia</button><button id="download-book">Download book offline</button><button id="install-reader" hidden>Install reader</button></div>
+    <p id="offline-status" role="status">Offline status: checking…</p>
+  </section>
   <div class="reader-shell">
     <div class="scrim" id="scrim"></div>
     <aside class="sidebar" id="sidebar" aria-label="Book contents">

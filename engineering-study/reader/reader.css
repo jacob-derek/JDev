@@ -209,3 +209,38 @@ body.sidebar-collapsed .sidebar { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* Tablet-first reading enhancements */
+.reader-settings {
+  position: fixed; top: 76px; right: 18px; z-index: 65;
+  width: min(360px, calc(100vw - 24px)); padding: 18px;
+  border: 1px solid var(--line-strong); border-radius: 14px;
+  background: var(--paper); color: var(--ink); box-shadow: var(--shadow);
+  display: grid; gap: 15px; font: 13px/1.45 'DM Sans', sans-serif;
+}
+.reader-settings[hidden] { display: none !important; }
+.settings-head { display:flex; align-items:center; justify-content:space-between; font-size:15px; }
+.reader-settings label { display:grid; gap:8px; color:var(--muted); }
+.reader-settings label span { color:var(--accent-strong); font-variant-numeric:tabular-nums; }
+.reader-settings input[type="range"] { width:100%; accent-color:var(--accent); min-height:28px; }
+.settings-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.settings-actions button { border:1px solid var(--line); background:var(--canvas); color:var(--ink); border-radius:9px; padding:10px 11px; min-height:44px; cursor:pointer; font:inherit; }
+.settings-actions button:hover { border-color:var(--accent); }
+.settings-actions button:disabled { opacity:.55; cursor:wait; }
+#offline-status { margin:0; color:var(--faint); font-size:11px; }
+.reader-settings-trigger { font-weight:600; font-size:15px; letter-spacing:-.04em; }
+body.sepia-theme { --canvas:#eee3d0; --paper:#f4ead9; --sidebar:#e9dcc7; --ink:#3b3025; --muted:#786652; --faint:#9b876f; --line:#d8c8b3; --line-strong:#c6b194; --accent:#9c643d; --accent-strong:#754727; --accent-wash:#e6d3bd; --code-bg:#e9ddca; --code-ink:#3c3025; --link:#79502f; }
+body.reading-focus .topbar, body.reading-focus .sidebar, body.reading-focus .chapter-toolbar, body.reading-focus .chapter-nav, body.reading-focus .reader-footer { display:none !important; }
+body.reading-focus .reading-column { padding-inline:clamp(20px, 6vw, 100px); }
+body.reading-focus .chapter { padding-top: min(8vh, 70px); }
+body.reading-focus .chapter-content h2 { scroll-margin-top:25px; }
+.reader-settings button, .icon-button, .complete-button, .begin-button { touch-action:manipulation; }
+@media (max-width: 650px) {
+  .reader-settings { top: 66px; right: 8px; padding: 15px; }
+  .settings-actions button { min-height:46px; }
+}
+@media (min-width: 651px) and (max-width: 1050px) {
+  .chapter-content { font-size: calc(var(--reader-size) + 1px); }
+  .chapter-content p { margin-bottom: 26px; }
+  .toc-link { min-height: 42px; font-size: 14px; }
+}

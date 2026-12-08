@@ -10,7 +10,7 @@ The manager collects closure events so the D-Bus thread can emit `NotificationCl
 
 ## Toast placement and UI behavior
 
-The UI displays at most five borderless, always-on-top notification windows at the top-right of the primary monitor. It uses `xrandr --current`, caches monitor geometry for five seconds, and falls back to Tk’s screen size ([JToast.py:193-200](../../JToast.py#L193), [JToast.py:345-363](../../JToast.py#L345)). Clicking anywhere in a toast closes it. The theme is adapted from jtheme with a fallback palette; urgency colors appear as a narrow side stripe ([JToast.py:364-480](../../JToast.py#L364)).
+The UI displays at most five borderless, always-on-top notification windows at the bottom-right of the primary monitor, with older notifications stacking upward. It uses `xrandr --current`, caches monitor geometry for five seconds, and falls back to Tk’s screen size ([JToast.py:193-200](../../JToast.py#L193), [JToast.py:345-363](../../JToast.py#L345)). Clicking anywhere in a toast closes it. The theme is adapted from jtheme with a fallback palette; urgency colors appear as a narrow side stripe ([JToast.py:364-480](../../JToast.py#L364)).
 
 ## Relationship to JWM/JBar and discrepancy
 

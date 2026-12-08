@@ -7,7 +7,10 @@
     'toc', 'sidebar', 'scrim', 'toc-toggle', 'theme-toggle', 'search-trigger', 'search-overlay',
     'search-input', 'search-results', 'search-status', 'chapter', 'chapter-content', 'chapter-toolbar',
     'breadcrumb', 'chapter-nav', 'complete-button', 'reading-progress-fill', 'book-progress-fill',
-    'completed-count', 'completed-percent', 'welcome', 'begin-button', 'mobile-chapter-label'
+    'completed-count', 'completed-percent', 'welcome', 'begin-button', 'mobile-chapter-label',
+    'reader-settings-trigger', 'reader-settings', 'reader-settings-close', 'font-size-slider', 'font-size-value',
+    'reading-width-slider', 'reading-width-value', 'reading-mode-toggle', 'sepia-toggle', 'download-book',
+    'install-reader', 'offline-status'
   ].map((id) => [id.replace(/-([a-z])/g, (_, c) => c.toUpperCase()), document.getElementById(id)]));
 
   let manifest;
@@ -21,13 +24,15 @@
   let saveTimer = 0;
   let scrollTimer = 0;
   let currentOutline = [];
+  let installPrompt = null;
+  let offlineDownloadRunning = false;
 
   function loadState() {
     try {
-      return Object.assign({ theme: 'light', sidebarCollapsed: false, completed: [], scroll: {}, lastChapter: null },
+      return Object.assign({ theme: 'light', sidebarCollapsed: false, completed: [], scroll: {}, lastChapter: null, readerSize: 18, readingWidth: 760, readingMode: false, sepia: false },
         JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'));
     } catch (_) {
-      return { theme: 'light', sidebarCollapsed: false, completed: [], scroll: {}, lastChapter: null };
+      return { theme: 'light', sidebarCollapsed: false, completed: [], scroll: {}, lastChapter: null, readerSize: 18, readingWidth: 760, readingMode: false, sepia: false };
     }
   }
 
@@ -407,6 +412,51 @@
     });
   }
 
+  function applyReadingPreferences() {
+    document.documentElement.style.setProperty('--reader-size', `${state.readerSize || 18}px`);
+    document.documentElement.style.setProperty('--reading-width', `${state.readingWidth || 760}px`);
+    document.body.classList.toggle('reading-focus', Boolean(state.readingMode));
+    document.body.classList.toggle('sepia-theme', Boolean(state.sepia));
+    els.fontSizeSlider.value = String(state.readerSize || 18);
+    els.fontSizeValue.textContent = `${state.readerSize || 18} px`;
+    els.readingWidthSlider.value = String(state.readingWidth || 760);
+    els.readingWidthValue.textContent = `${state.readingWidth || 760} px`;
+    els.readingModeToggle.textContent = state.readingMode ? 'Exit focus reading' : 'Focus reading';
+    els.sepiaToggle.textContent = state.sepia ? 'Exit sepia' : 'Sepia';
+  }
+
+  function setSettingsOpen(open) {
+    els.readerSettings.hidden = !open;
+    els.readerSettingsTrigger.setAttribute('aria-expanded', String(open));
+  }
+
+  async function downloadBookOffline() {
+    if (offlineDownloadRunning) return;
+    offlineDownloadRunning = true;
+    els.downloadBook.disabled = true;
+    els.offlineStatus.textContent = 'Downloading chapters for offline reading…';
+    try {
+      const all = chapters;
+      let completed = 0;
+      await Promise.all(all.map(async (chapter) => {
+        await fetchMarkdown(chapter);
+        completed++;
+        els.offlineStatus.textContent = `Caching chapters… ${completed}/${all.length}`;
+      }));
+      if ('caches' in window) {
+        const cache = await caches.open('jdev-reader-content-v1');
+        await cache.add('/engineering-study/reader/chapters.json');
+      }
+      els.offlineStatus.textContent = `Offline ready: ${completed} chapters cached. Keep this browser data to read offline.`;
+    } catch (error) {
+      els.offlineStatus.textContent = `Download failed: ${error.message}. Keep the server reachable and try again.`;
+    } finally {
+      offlineDownloadRunning = false;
+      els.downloadBook.disabled = false;
+    }
+  }
+
+
   function bindEvents() {
     els.tocToggle.addEventListener('click', () => {
       const narrow = window.matchMedia('(max-width: 1050px)').matches;
@@ -415,6 +465,15 @@
     });
     els.scrim.addEventListener('click', () => setSidebar(false));
     els.themeToggle.addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
+    els.readerSettingsTrigger.addEventListener('click', () => setSettingsOpen(els.readerSettings.hidden));
+    els.readerSettingsClose.addEventListener('click', () => setSettingsOpen(false));
+    els.fontSizeSlider.addEventListener('input', () => { state.readerSize = Number(els.fontSizeSlider.value); applyReadingPreferences(); saveState(); });
+    els.readingWidthSlider.addEventListener('input', () => { state.readingWidth = Number(els.readingWidthSlider.value); applyReadingPreferences(); saveState(); });
+    els.readingModeToggle.addEventListener('click', () => { state.readingMode = !state.readingMode; applyReadingPreferences(); saveState(); });
+    els.sepiaToggle.addEventListener('click', () => { state.sepia = !state.sepia; applyReadingPreferences(); saveState(); });
+    els.downloadBook.addEventListener('click', downloadBookOffline);
+    window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; els.installReader.hidden = false; });
+    els.installReader.addEventListener('click', async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; els.installReader.hidden = true; });
     els.searchTrigger.addEventListener('click', openSearch);
     els.searchOverlay.addEventListener('click', (event) => { if (event.target === els.searchOverlay) closeSearch(); });
     els.searchInput.addEventListener('input', () => renderSearchResults(els.searchInput.value));
@@ -469,6 +528,11 @@
 
   async function init() {
     setTheme(state.theme);
+    applyReadingPreferences();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/engineering-study/reader/sw.js').catch(() => { els.offlineStatus.textContent = 'Offline mode unavailable in this browser context.'; });
+    els.offlineStatus.textContent = navigator.onLine ? 'Online. Download chapters to prepare offline reading.' : 'Offline connection detected.';
+    window.addEventListener('online', () => { els.offlineStatus.textContent = 'Online. You can update the offline cache.'; });
+    window.addEventListener('offline', () => { els.offlineStatus.textContent = 'Offline. Cached chapters remain available.'; });
     const narrow = window.matchMedia('(max-width: 1050px)').matches;
     if (!narrow) document.body.classList.toggle('sidebar-collapsed', Boolean(state.sidebarCollapsed));
     bindEvents();
