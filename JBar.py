@@ -554,6 +554,10 @@ class StatusBar(tk.Canvas):
         self.font = font.Font(family=self._family(), size=BAR_FONT)
         self.font_bold = self.font.copy()
         self.font_bold.configure(weight="bold")
+        self.clock_font = self.font.copy()
+        self.clock_font.configure(size=round(BAR_FONT * 1.2))
+        self.clock_font_bold = self.clock_font.copy()
+        self.clock_font_bold.configure(weight="bold")
         self.n_ws = n_ws
         self.on_select = on_select
         self.on_visibilidade = on_visibilidade
@@ -662,8 +666,9 @@ class StatusBar(tk.Canvas):
         self.job_estado = self.after(250, self.poll_estado)
 
     # ── desenho ──
-    def _medir(self, segs):
-        return sum(self.font_bold.measure(t) if b else self.font.measure(t) for t, _c, b in segs)
+    def _medir(self, segs, clock=False):
+        regular, bold = ((self.clock_font, self.clock_font_bold) if clock else (self.font, self.font_bold))
+        return sum(bold.measure(t) if b else regular.measure(t) for t, _c, b in segs)
 
     def _capsula(self, x1, x2, y1, y2, cor):
         r = (y2 - y1) / 2
@@ -671,10 +676,12 @@ class StatusBar(tk.Canvas):
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
         self.create_polygon(pts, smooth=True, fill=cor, outline="")
 
-    def _texto(self, x, cy, segs):
-        for t, cor, bold in segs:
-            self.create_text(x, cy, text=t, fill=cor, font=self.font_bold if bold else self.font, anchor="w")
-            x += self.font_bold.measure(t) if bold else self.font.measure(t)
+    def _texto(self, x, cy, segs, clock=False):
+        regular, bold_font = ((self.clock_font, self.clock_font_bold) if clock else (self.font, self.font_bold))
+        for t, cor, is_bold in segs:
+            selected = bold_font if is_bold else regular
+            self.create_text(x, cy, text=t, fill=cor, font=selected, anchor="w")
+            x += selected.measure(t)
         return x
 
     def _pilula(self, x, y1, y2, segs, bg=PILL_BG, nome=None, dado=None, hover_bg=None):
@@ -781,13 +788,13 @@ class StatusBar(tk.Canvas):
         direita_ini = x + GAP
 
         # ── centro: relógio ──
-        cw = self._medir(clock) + 2 * self.PAD
+        cw = self._medir(clock, clock=True) + 2 * self.PAD
         cx = (W - cw) // 2
         if cx < esquerda_fim:               # sem espaço: encosta no que vem depois da esquerda
             cx = esquerda_fim
         if cx + cw <= direita_ini - GAP:
             self._capsula(cx, cx + cw, y1, y2, PILL_BG)
-            self._texto(cx + self.PAD, cy, clock)
+            self._texto(cx + self.PAD, cy, clock, clock=True)
             relogio_ini = cx
         else:
             relogio_ini = direita_ini

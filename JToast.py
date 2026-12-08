@@ -4,7 +4,7 @@ JToast - notificações do JDev.
 
 Fala o protocolo de notificações do desktop (org.freedesktop.Notifications, D-Bus): tudo que usa
 `notify-send` ou uma biblioteca de notificação do sistema passa por aqui e aparece como um balão
-no canto superior direito do monitor principal. Clicar no balão fecha.
+no canto inferior direito do monitor principal. Clicar no balão fecha.
 
   python3 JToast.py            sobe o serviço (precisa de:  pip install jeepney)
   python3 JToast.py --demo     mostra balões de exemplo, sem D-Bus (testa só o visual)
@@ -415,10 +415,11 @@ class Interface:
             return
         for nid in [i for i in self.janelas if i not in ids]:
             self._destruir(nid)
-        mx, my, mw, _mh = monitor_principal(self.root)
+        mx, my, mw, mh = monitor_principal(self.root)
         x = mx + mw - LARGURA - MARGEM
-        y = my + MARGEM
-        for n in visiveis:
+        y = my + mh - MARGEM
+        # A mais nova fica embaixo; as anteriores são empilhadas acima dela.
+        for n in reversed(visiveis):
             atual = self.janelas.get(n.id)
             if atual is None or atual[0] != n.versao:
                 if atual is not None:
@@ -427,11 +428,12 @@ class Interface:
             top = self.janelas[n.id][1]
             top.update_idletasks()
             h = top.winfo_reqheight()
+            y -= h
             geom = f"{LARGURA}x{h}+{x}+{y}"
             if self.geometrias.get(n.id) != geom:
                 top.geometry(geom)
                 self.geometrias[n.id] = geom
-            y += h + ESPACO
+            y -= ESPACO
 
     def _destruir(self, nid):
         _v, top = self.janelas.pop(nid, (0, None))
