@@ -59,6 +59,7 @@ COLOR_MODE = _T.MODE     # borda da janela ativa enquanto o modo resize está li
 BORDER = 2
 # Fade da cor da borda ao ganhar/perder foco (JWM_ANIM=0 desliga; JWM_ANIM_MS muda a duração).
 ANIM = os.environ.get("JWM_ANIM", "1").strip().lower() not in {"0", "no", "false", "off"}
+
 try:
     ANIM_S = max(0.04, min(0.6, int(os.environ.get("JWM_ANIM_MS", "140")) / 1000))
 except ValueError:
@@ -75,6 +76,7 @@ def _misturar(a: str, b: str, t: float) -> str:
 GAP = _T.GAP         # espaço entre janelas em mosaico
 OUTER = _T.GAP       # espaço entre o mosaico e a borda do monitor
 PORTRAIT_ROWS = True  # monitor em pé (altura > largura): janelas empilhadas em linhas, não lado a lado
+DESK_TENTATIVAS, DESK_JANELA = 3, 60   # JDesk: reinicia até 3 vezes por minuto, depois desiste
 JDESK_BAR = _T.BAR_H  # faixa da barra do JDesk, no RODAPÉ do monitor primário (Super+Shift+B esconde)
 STATE_PATH = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jwm-state.json"
 MIN_W = 180
@@ -142,6 +144,7 @@ class JWM:
         self.running = True
         self.drag: Optional[dict] = None
         self.desktop_proc: Optional[subprocess.Popen] = None
+        self._desk_quedas: list[float] = []     # instantes (monotonic) das últimas quedas do JDesk
         self.solo_bar = solo_bar                       # modo clean: sem JDesk, só a JBar como janela própria
         self.bar_proc: Optional[subprocess.Popen] = None
         self.bar_solo = False                          # a JBar solo está rodando (a faixa do rodapé é reservada)
@@ -241,6 +244,24 @@ class JWM:
             log.info("JDesk iniciado (PID %s)", self.desktop_proc.pid)
         except OSError:
             log.exception("Não foi possível iniciar o JDesk")
+
+    def _check_desktop(self) -> None:
+        """Se o JDesk morreu, loga e reinicia. No máximo DESK_TENTATIVAS quedas em DESK_JANELA s:
+        passou disso, desiste (sem loop infinito) e deixa o JWM seguir sem desktop."""
+        proc = self.desktop_proc
+        if proc is None or proc.poll() is None or not self.running:
+            return
+        agora = time.monotonic()
+        self._desk_quedas = [t for t in self._desk_quedas if agora - t < DESK_JANELA] + [agora]
+        log.warning("JDesk encerrou (código %s); queda %d/%d na janela de %d s.",
+                    proc.returncode, len(self._desk_quedas), DESK_TENTATIVAS, DESK_JANELA)
+        self.desktop_proc = None
+        if len(self._desk_quedas) > DESK_TENTATIVAS:
+            log.error("JDesk caiu demais; não vou reiniciar de novo. Rode JDesk.py à mão para ver o erro.")
+            return
+        self.desktop_id = None
+        self._start_desktop()
+        self.arrange()
 
     def _start_solo_bar(self) -> None:
         """Modo clean (--no-ui): só a JBar, como janela própria na faixa do rodapé do monitor primário."""
@@ -574,7 +595,10 @@ class JWM:
                 mx, my, mw, mh = self._monitor_rect(c.monitor)
                 gx, gy, gw, gh = c.geom
                 bot = self._bar_bottom(c.monitor)
-                if gx + gw <= mx or gx >= mx + mw or gy + gh <= my or gy >= my + mh - bot:
+                # Janela sem posição própria nasce em (0,0): num monitor que NÃO começa em 0,0 isso já cai
+                # "fora" e centraliza, mas no monitor da origem ficava colada no canto. Centraliza nos dois casos.
+                sem_posicao = (gx, gy) in ((0, 0), (mx, my))
+                if sem_posicao or gx + gw <= mx or gx >= mx + mw or gy + gh <= my or gy >= my + mh - bot:
                     gx, gy = mx + (mw - min(gw, mw)) // 2, my + (mh - bot - min(gh, mh - bot)) // 2
                 c.geom = (gx, gy, min(gw, mw), min(gh, max(MIN_H, mh - bot)))
             self.clients[wid] = c
@@ -1112,6 +1136,17 @@ class JWM:
         if self.active is None:
             self.focus_step(1)
 
+    def request_quit(self) -> None:
+        script = Path(__file__).resolve().parent / "jbye.py"
+        if script.exists():
+            try:
+                subprocess.Popen([sys.executable, str(script)], cwd=str(Path.home()),
+                                 start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except OSError:
+                pass
+        self.running = False
+
     def _property_values(self, win, atom) -> list[int]:
         try:
             prop = win.get_full_property(atom, X.AnyPropertyType)
@@ -1165,7 +1200,8 @@ class JWM:
         elif k == "e" and not shift and not ctrl:
             self.launch_file_manager()
         elif k == "q" and shift:
-            self.running = False
+            self.request_quit()
+
         elif k == "q" and not shift:
             self.close_active()
         elif k == "f" and not shift:
@@ -1413,6 +1449,7 @@ class JWM:
                     try:
                         self._poll_outputs()
                         self._check_solo_bar()
+                        self._check_desktop()
                     except Exception:
                         log.exception("Erro ao checar monitores (ignorado)")
                     next_poll = time.monotonic() + (0.3 if self._layout_proc else HOTPLUG_POLL)
