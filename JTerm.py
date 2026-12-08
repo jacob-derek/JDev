@@ -284,6 +284,23 @@ def pick_family():
     return _family_cache
 
 
+_icones_cache = None
+
+
+def icones_padrao():
+    """"nerd" só se há alguma Nerd Font instalada (o Tk cai nela para os glifos); senão "ascii",
+    para os ícones não virarem quadradinhos. JICONES no ambiente sempre vence (setdefault)."""
+    global _icones_cache
+    if _icones_cache is None:
+        try:
+            achou = any("nerd" in f.lower() or f.lower().endswith((" nf", " nfm", " nfp"))
+                        for f in font.families())
+        except tk.TclError:
+            achou = False
+        _icones_cache = "nerd" if achou else "ascii"
+    return _icones_cache
+
+
 def enable_dpi_awareness():
     if IS_WINDOWS:  # texto nítido e tamanhos corretos em telas com escala > 100%
         try:
@@ -457,7 +474,7 @@ class PtyPane(tk.Frame):
         env = os.environ.copy()
         env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor",
                     "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
-        env.setdefault("JICONES", "nerd")  # aqui emojis (acima de U+FFFF) não são confiáveis no Tk
+        env.setdefault("JICONES", icones_padrao())   # aqui emojis (acima de U+FFFF) não são confiáveis no Tk
         env.update(self.env_extra)
 
         q = self.queue = queue.Queue(maxsize=128)   # limite = contrapressão no processo
