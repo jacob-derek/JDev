@@ -45,6 +45,7 @@ except ImportError:
     jstatus = None
 
 import jfcore
+import jprotege
 
 from prompt_toolkit import Application
 from prompt_toolkit.filters import Condition
@@ -244,6 +245,11 @@ def colar():
 
 
 def apagar(lista: list[Path], lixeira: bool):
+    # Trava final (a confirmação já checou, mas nada de apagar sem conferir de novo na hora de agir).
+    bloqueados = [p for p in lista if jprotege.eh_protegido(p, S.pasta)]
+    if bloqueados:
+        S.marcados.clear()
+        return aviso(f"✗ Protegido, nada foi apagado: {bloqueados[0]}", True)
     if lixeira:
         cmd = jfcore.comando_lixeira(lista)
         try:
@@ -465,10 +471,28 @@ def pedir_apagar():
     lista = alvos()
     if not lista:
         return
+    bloqueados = [p for p in lista if jprotege.eh_protegido(p, S.pasta)]
+    if bloqueados:
+        return aviso(f"✗ Protegido, não apago: {bloqueados[0]}", True)
     lixeira = jfcore.comando_lixeira(lista) is not None
-    nome = lista[0].name if len(lista) == 1 else f"{len(lista)} itens"
-    destino = "→ lixeira" if lixeira else "DEFINITIVAMENTE (sem lixeira!)"
-    pedir_confirmacao("apagar", f"Apagar {nome} {destino}? [s/N]", (lista, lixeira))
+    if lixeira:
+        nome = lista[0].name if len(lista) == 1 else f"{len(lista)} itens"
+        return pedir_confirmacao("apagar", f"Apagar {nome} → lixeira? [s/N]", (lista, lixeira))
+    # Sem lixeira não há volta: mostra o caminho COMPLETO e o tamanho antes de perguntar.
+    total, itens, completo = jprotege.medir(lista)
+    medida = f"{'≥ ' if not completo else ''}{jfcore.fmt_tamanho(total)}, {itens} item(ns)"
+    casa = str(Path.home())
+    if len(lista) == 1:
+        caminho = str(lista[0])
+        caminho = "~" + caminho[len(casa):] if caminho.startswith(casa) else caminho
+    else:
+        caminho = f"{len(lista)} itens, ex.: {lista[0].name}"
+    cols, _ = tamanho_terminal()
+    pergunta = f"Apagar DEFINITIVAMENTE {{}} ({medida}) SEM lixeira? [s/N]"
+    espaco = max(12, cols - len(pergunta) - 2)
+    if len(caminho) > espaco:
+        caminho = "…" + caminho[-(espaco - 1):]
+    pedir_confirmacao("apagar", pergunta.format(caminho), (lista, lixeira))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
