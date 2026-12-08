@@ -514,6 +514,25 @@ def curto(texto, n):
     return texto if len(texto) <= n else texto[: max(1, n - 1)].rstrip() + "…"
 
 
+# Em tela pequena nem tudo cabe: o que está à direita some do menos para o mais importante.
+# Workspaces e relógio NUNCA somem. Ordem de importância (a 1ª é a última a sumir):
+PRIORIDADE_DIREITA = ("vol", "ram", "cpu", "kbd", "play")
+
+
+def escolher_direita(larguras, livre, prioridade=PRIORIDADE_DIREITA):
+    """Quais itens da direita cabem em `livre` px. `larguras`: {nome: largura já com margem}.
+    Para no primeiro que não cabe (um item de menos prioridade nunca aparece sozinho)."""
+    mantidos = set()
+    for nome in prioridade:
+        if nome not in larguras:
+            continue
+        if larguras[nome] > livre:
+            break
+        livre -= larguras[nome]
+        mantidos.add(nome)
+    return mantidos
+
+
 def pct_txt(v):
     return "--" if v is None else f"{v:.0f}%"
 
@@ -733,6 +752,13 @@ class StatusBar(tk.Canvas):
             right.insert(0, ("play", [(equalizador(time.monotonic()) if tocando else "‖ ", GREEN if tocando else DIM, False),
                                       (curto(texto_faixa, 26), FG, False)]))
         clock = ([] if compact else [(data + "  ", DIM, False)]) + [(hora, FG, True)]
+        # Cabe tudo? Senão somem as métricas menos importantes (workspaces e relógio ficam sempre).
+        wsw = self.n_ws * self.TAB_W + 8
+        cw = self._medir(clock, clock=True) + 2 * self.PAD
+        livre = W - 2 * GAP - (wsw + GAP) - (cw + GAP)
+        manter = escolher_direita({k: self._medir(sg) + 2 * self.PAD + GAP for k, sg in right}, livre)
+        right = [(k, sg) for k, sg in right if k in manter]
+        larg_dir = sum(self._medir(sg) + 2 * self.PAD + GAP for _k, sg in right)
         modo_wm = est.get("mode")
         split = est.get("split")
         janelas = d.get("janelas")                 # None = sem python-xlib: volta ao título da janela ativa
@@ -751,7 +777,6 @@ class StatusBar(tk.Canvas):
 
         # ── esquerda: workspaces (+ modos) ──
         x = GAP
-        wsw = self.n_ws * self.TAB_W + 8
         self._capsula(x, x + wsw, y1, y2, PILL_BG)
         for i in range(self.n_ws):
             tx1 = x + 4 + i * self.TAB_W
@@ -768,11 +793,14 @@ class StatusBar(tk.Canvas):
             self._hits.append((tx1, tx2, "tab", i))
         x += wsw + GAP
 
-        if modo_wm:
+        def cabe(segs):      # a pílula só entra se ainda sobra lugar para o relógio (ele tem prioridade)
+            return x + self._medir(segs) + 2 * self.PAD + GAP + cw + GAP <= W - larg_dir
+
+        if modo_wm and cabe([(f" {modo_wm.upper()} ", DARK, True)]):
             x += self._pilula(x, y1, y2, [(f" {modo_wm.upper()} ", DARK, True)], bg=MODE) + GAP
-        if self.modo:
+        if self.modo and cabe([(f" {self.modo} ", DARK, True)]):
             x += self._pilula(x, y1, y2, [(f" {self.modo} ", DARK, True)], bg=YELLOW) + GAP
-        if split:
+        if split and cabe([("split ", DIM, False), (split, YELLOW, True)]):
             x += self._pilula(x, y1, y2, [("split ", DIM, False), (split, YELLOW, True)]) + GAP
         esquerda_fim = x
 
@@ -788,11 +816,8 @@ class StatusBar(tk.Canvas):
         direita_ini = x + GAP
 
         # ── centro: relógio ──
-        cw = self._medir(clock, clock=True) + 2 * self.PAD
-        cx = (W - cw) // 2
-        if cx < esquerda_fim:               # sem espaço: encosta no que vem depois da esquerda
-            cx = esquerda_fim
-        if cx + cw <= direita_ini - GAP:
+        cx = max(esquerda_fim, min((W - cw) // 2, direita_ini - GAP - cw))   # centrado; se apertar, desliza
+        if cx >= esquerda_fim and cx + cw <= direita_ini - GAP:
             self._capsula(cx, cx + cw, y1, y2, PILL_BG)
             self._texto(cx + self.PAD, cy, clock, clock=True)
             relogio_ini = cx
