@@ -13,6 +13,23 @@ LOG=${XDG_CACHE_HOME:-$HOME/.cache}/jwm-session.log
 mkdir -p "$(dirname -- "$LOG")" 2>/dev/null || true
 printf '%s %s\n' "$(date '+%F %T')" "sessão iniciada (DISPLAY=${DISPLAY:-?})" >> "$LOG" 2>/dev/null || true
 
+# Layout padrão do teclado: português do Brasil.
+if command -v setxkbmap >/dev/null 2>&1; then
+    setxkbmap -layout br >> "$LOG" 2>&1 || true
+fi
+
+# Abertura com os passarinhos
+if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jbirds.py" ]; then
+    PRONTO="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/pronto"
+    CORTINA="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/cortina"
+    mkdir -p "$(dirname "$PRONTO")" && rm -f "$PRONTO" "$CORTINA"
+    case " $* " in *" --no-ui "*) python3 "$HERE/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
+        *) python3 "$HERE/jbirds.py" >> "$LOG" 2>&1 & ;;
+    esac
+    i=0   # espera a cortina subir (no máximo 2 s) antes de mexer em monitor/wallpaper
+    while [ ! -f "$CORTINA" ] && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i+1)); done
+fi
+
 # Cursor: tira o "X" do Xorg e usa o Bibata (instalado em ~/.icons)
 export XCURSOR_THEME="${XCURSOR_THEME:-Bibata-Modern-Classic}"
 export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
@@ -41,6 +58,14 @@ elif ! pgrep -x picom >/dev/null 2>&1; then
     fi
 fi
 
+# Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
+case " $* " in *" --no-ui "*) ;; *)
+    # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
+    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        python3 "$HERE/jhello.py" >> "$LOG" 2>&1 &
+    fi ;;
+esac
+
 # Notificações (JToast): opcional. Sem o jeepney ou sem barramento, só registra no log e segue.
 if [ -f "$HERE/JToast.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && python3 -c 'import jeepney' >/dev/null 2>&1; then
     python3 "$HERE/JToast.py" >> "$LOG" 2>&1 &
@@ -52,22 +77,5 @@ fi
 if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
     python3 "$HERE/jdoodles.py" >> "$LOG" 2>&1 &
 fi
-
-# Abertura: os passarinhos aguardam o sinal do JDesk quando houver interface.
-# No modo --no-ui, a cortina revela o wallpaper após a mesma espera máxima.
-if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jbirds.py" ]; then
-    PRONTO="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/pronto"
-    mkdir -p "$(dirname "$PRONTO")" && rm -f "$PRONTO"
-    case " $* " in *" --no-ui "*) python3 "$HERE/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
-        *) python3 "$HERE/jbirds.py" >> "$LOG" 2>&1 & ;;
-    esac
-fi
-# Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
-case " $* " in *" --no-ui "*) ;; *)
-    # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
-    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        python3 "$HERE/jhello.py" >> "$LOG" 2>&1 &
-    fi ;;
-esac
 
 exec python3 "$HERE/JWM.py" "$@"
