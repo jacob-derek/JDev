@@ -2430,7 +2430,7 @@ def importar_ambiente_login():
     try:
         r = subprocess.run(["bash", "-lic", "printf '\\0--JSHELL-ENV--\\0'; env -0"],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=5)
+                           timeout=5, start_new_session=True)
     except (OSError, subprocess.SubprocessError):
         return
     if marca not in r.stdout:
