@@ -393,6 +393,19 @@ def estilo_jshell() -> dict:
         "path": "underline",
         "comment": f"{t['dim']} italic",
         "dir": f"{t['blue']} bold",
+        # ls colorido estilo eza
+        "ls.dir": f"{t['blue']} bold",
+        "ls.exec": f"{t['green']} bold",
+        "ls.link": f"{t['cyan']} italic",
+        "ls.broken": f"{t['red']} bold",
+        "ls.archive": f"{t['orange']} bold",
+        "ls.image": t["purple"],
+        "ls.media": t["purple"],
+        "ls.code": t["yellow"],
+        "ls.doc": t["cyan"],
+        "ls.config": t["fg_soft"],
+        "ls.hidden": t["dim"],
+        "ls.file": t["fg"],
     }
 
 

@@ -2,6 +2,7 @@ import difflib
 import fnmatch
 import getpass
 import glob
+import json
 import os
 import re
 import shlex
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from collections import deque
 from datetime import datetime
 from html import escape as esc
@@ -29,9 +31,10 @@ except ImportError:
     jbash = None
 
 try:  # ícones conforme o terminal (JICONES=nerd|emoji|ascii); sem jicons.py, emojis como sempre
-    from jicons import ARQUIVO, LINK, PASTA, PASTA_ABERTA
+    from jicons import ARQUIVO, LINK, PASTA, PASTA_ABERTA, icone as _icone_ls
 except ImportError:
     PASTA, PASTA_ABERTA, ARQUIVO, LINK = "📁", "📂", "📄", "🔗"
+    _icone_ls = lambda nome, tipo="f": PASTA if tipo == "d" else LINK if tipo == "l" else ARQUIVO
 
 from prompt_toolkit import PromptSession, print_formatted_text, HTML
 from prompt_toolkit.application import get_app_or_none
@@ -95,6 +98,18 @@ estilo_jshell = Style.from_dict(_tema() if _tema else {
         'path': 'underline',
         'comment': '#565f89 italic',
         'dir': '#7aa2f7 bold',
+        'ls.dir': '#7aa2f7 bold',
+        'ls.exec': '#9ece6a bold',
+        'ls.link': '#7dcfff italic',
+        'ls.broken': '#f7768e bold',
+        'ls.archive': '#ff9e64 bold',
+        'ls.image': '#bb9af7',
+        'ls.media': '#bb9af7',
+        'ls.code': '#e0af68',
+        'ls.doc': '#7dcfff',
+        'ls.config': '#9aa5ce',
+        'ls.hidden': '#565f89',
+        'ls.file': '#a9b1d6',
 })
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -406,6 +421,83 @@ def _tipo(e):
     return "o"
 
 
+def _largura_texto(texto):
+    """Largura visível aproximada (emoji/CJK ocupam 2 colunas)."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in texto)
+
+
+def _largura_terminal():
+    """Largura real do terminal; COLUMNS pode estar velho no primeiro comando."""
+    for fd in (1, 2, 0):
+        try:
+            return os.get_terminal_size(fd).columns
+        except OSError:
+            pass
+    return shutil.get_terminal_size((80, 20)).columns
+
+
+def _grade(celulas, largura):
+    """Distribui células (texto_estilizado, largura_visível) em colunas, como ls -C/eza --grid.
+
+    Cada coluna tem a largura do maior item DELA, não do maior de todos: um nome
+    gigante não força o ls inteiro a virar uma coluna só.
+    """
+    if not celulas:
+        return []
+    melhor = (1, len(celulas), [max(larg for _texto, larg in celulas)])
+    for n_colunas in range(min(len(celulas), max(1, largura // 8)), 0, -1):
+        n_linhas = (len(celulas) + n_colunas - 1) // n_colunas
+        larguras = []
+        for col in range(n_colunas):
+            trecho = celulas[col * n_linhas:(col + 1) * n_linhas]
+            larguras.append(max((larg for _texto, larg in trecho), default=0))
+        if sum(larguras) + 2 * (n_colunas - 1) <= largura:
+            melhor = (n_colunas, n_linhas, larguras)
+            break
+    n_colunas, n_linhas, larguras = melhor
+    linhas = []
+    for linha in range(n_linhas):
+        partes = []
+        for col in range(n_colunas):
+            indice = col * n_linhas + linha
+            if indice >= len(celulas):
+                break
+            texto, larg = celulas[indice]
+            partes.append(texto + " " * (larguras[col] - larg + 2))
+        linhas.append("".join(partes).rstrip())
+    return linhas
+
+
+def _classe_ls(e, t, st):
+    """Classe de cor do ls, estilo eza: tipo e extensão mandam na cor."""
+    nome = e.name.lower()
+    if e.is_symlink():
+        return "ls.link" if os.path.exists(e.path) else "ls.broken"
+    if t == "d":
+        return "ls.hidden" if nome.startswith(".") else "ls.dir"
+    if st and st.st_mode & 0o111:
+        return "ls.exec"
+    ext = Path(nome).suffix
+    if nome.endswith((".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst")) or ext in {
+            ".zip", ".tar", ".gz", ".xz", ".bz2", ".zst", ".7z", ".rar", ".iso", ".deb", ".rpm"}:
+        return "ls.archive"
+    if ext in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif"}:
+        return "ls.image"
+    if ext in {".mp3", ".wav", ".flac", ".ogg", ".mp4", ".mkv", ".webm", ".mov", ".avi"}:
+        return "ls.media"
+    if ext in {".py", ".js", ".ts", ".html", ".css", ".c", ".h", ".cpp", ".rs", ".go",
+               ".java", ".sh", ".bash", ".lua", ".rb", ".php", ".sql"}:
+        return "ls.code"
+    if ext in {".md", ".txt", ".pdf", ".doc", ".docx", ".odt", ".rst", ".tex"}:
+        return "ls.doc"
+    if ext in {".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".env", ".lock"} \
+            or nome in {".gitignore", "makefile", "dockerfile", "license", "readme"}:
+        return "ls.config"
+    if nome.startswith("."):
+        return "ls.hidden"
+    return "ls.file"
+
+
 def listar(alvo=None, detalhes=False, ordem="nome",
         inverter=False, mostrar_ocultos=False):
     pasta = Path(alvo).expanduser() if alvo else Path.cwd()
@@ -422,7 +514,6 @@ def listar(alvo=None, detalhes=False, ordem="nome",
     except NotADirectoryError:
         return erro(f"Isso não é um diretório: {fmt(pasta)}")
     except PermissionError:
-        imprimir("<secondary>" + "─" * 55 + "</secondary>")
         return erro("Sem permissão para acessar este diretório.")
 
     itens = []
@@ -445,9 +536,8 @@ def listar(alvo=None, detalhes=False, ordem="nome",
 
     itens.sort(key=chave, reverse=inverter)
 
-    linhas = [
-        "<secondary>" + "─" * 55 + "</secondary>",
-    ]
+    largura = max(40, min(200, _largura_terminal()))
+    linhas = []
 
     if not itens:
         linhas.append("<secondary>  (diretório vazio)</secondary>")
@@ -455,6 +545,32 @@ def listar(alvo=None, detalhes=False, ordem="nome",
         return 0
 
     n_pastas = n_arquivos = n_outros = 0
+    if not detalhes:
+        celulas = []
+        for e, t, st in itens:
+            nome = esc(e.name)
+            classe = _classe_ls(e, t, st)
+            ic = _icone_ls(e.name, t)
+            if t == "d":
+                n_pastas += 1
+                celulas.append((f'<{classe}>{ic} {nome}/</{classe}>',
+                                _largura_texto(ic) + 1 + _largura_texto(e.name) + 1))
+            elif t == "f":
+                n_arquivos += 1
+                celulas.append((f'<{classe}>{ic} {nome}</{classe}>',
+                                _largura_texto(ic) + 1 + _largura_texto(e.name)))
+            else:
+                n_outros += 1
+                celulas.append((f'<{classe}>{ic} {nome}</{classe}>',
+                                _largura_texto(ic) + 1 + _largura_texto(e.name)))
+        linhas.extend("  " + linha for linha in _grade(celulas, largura - 2))
+        resumo = f"{n_pastas} pasta(s) · {n_arquivos} arquivo(s)"
+        if n_outros:
+            resumo += f" · {n_outros} outro(s)"
+        linhas.append(f"<secondary>{resumo}</secondary>")
+        imprimir("\n".join(linhas))
+        return 0
+
     for e, t, st in itens:
         nome = esc(e.name)
         extra = ""
@@ -469,23 +585,23 @@ def listar(alvo=None, detalhes=False, ordem="nome",
                 except OSError:
                     pass
 
+        classe = _classe_ls(e, t, st)
         if t == "d":
             n_pastas += 1
-            linhas.append(f"  <command>{PASTA}</command> {extra}<info>{nome}/</info>")
+            linhas.append(f'  <{classe}>{_icone_ls(e.name, t)}</{classe}> {extra}<{classe}>{nome}/</{classe}>')
         elif t == "f":
             n_arquivos += 1
             if detalhes:
-                linhas.append(f"  <arg>{ARQUIVO}</arg> {extra}<secondary>{nome}</secondary>")
+                linhas.append(f'  <{classe}>{_icone_ls(e.name, t)}</{classe}> {extra}<{classe}>{nome}</{classe}>')
             else:
                 tamanho = formatar_tamanho(st.st_size) if st else "?"
                 linhas.append(
-                    f"  <arg>{ARQUIVO}</arg> <secondary>{nome}</secondary> <secondary>[{tamanho}]</secondary>"
+                    f'  <{classe}>{_icone_ls(e.name, t)} {nome}</{classe}> <secondary>[{tamanho}]</secondary>'
                 )
         else:
             n_outros += 1
-            linhas.append(f"  <arg>{LINK}</arg> {extra}<secondary>{nome}</secondary>")
+            linhas.append(f'  <{classe}>{_icone_ls(e.name, t)}</{classe}> {extra}<{classe}>{nome}</{classe}>')
 
-    linhas.append("<secondary>" + "─" * 55 + "</secondary>")
     resumo = f"{n_pastas} pasta(s) · {n_arquivos} arquivo(s)"
     if n_outros:
         resumo += f" · {n_outros} outro(s)"
@@ -541,16 +657,17 @@ def abrir_jfiles():
 
 # ── Navegação ────────────────────────────────────────────────────────────────
 
-@comando("ls", "[-l] [-t] [-S] [-r] [pasta]", "Lista os arquivos (-l detalhes, -t data, -S tamanho, -r inverte)",
+@comando("ls", "[-a] [-l] [-t] [-S] [-r] [pasta]",
+         "Lista os arquivos (-a ocultos, -l detalhes, -t data, -S tamanho, -r inverte)",
          "Navegação", aliases=("dir", "jls"))
 def cmd_ls(args):
-    flags, alvos = parse(args, "ltSr")
+    flags, alvos = parse(args, "altSr")
     ordem = "tamanho" if "S" in flags else "tempo" if "t" in flags else "nome"
     status = 0
     for i, alvo in enumerate(alvos or [None]):
         if i:
             imprimir("")
-        status |= listar(alvo, "l" in flags, ordem, "r" in flags)
+        status |= listar(alvo, "l" in flags, ordem, "r" in flags, "a" in flags)
     return status
 
 
@@ -1274,6 +1391,56 @@ def cmd_clear(args):
     return 0
 
 
+def _recarregar_jwm():
+    """Pede ao JWM (SIGUSR1) que releia o tema. Só sinaliza um processo que é mesmo o JWM."""
+    try:
+        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        pid = int(json.loads((Path(base) / "jwm-state.json").read_text(encoding="utf-8"))["pid"])
+        if b"JWM.py" not in Path(f"/proc/{pid}/cmdline").read_bytes():
+            return False
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+@comando("tema", "[nome]", "Lista os temas do JDev (jtheme) ou troca para <nome> agora", "JShell", aliases=("theme",))
+def cmd_tema(args):
+    global estilo_jshell
+    if jtheme is None:
+        return erro("<command>jtheme.py</command> não encontrado ao lado do JShell.")
+    if not args or args[0] in ("list", "ls"):
+        for n, t in jtheme.THEMES.items():
+            marca = "<success>*</success>" if n == jtheme.NOME else " "
+            imprimir(f" {marca} <command>{esc(n):<15}</command> <secondary>{esc(t['label'])}</secondary>")
+        imprimir("<secondary>Troque com</secondary> <command>tema</command> <arg>nome</arg>")
+        return 0
+    nome = jtheme._resolver(args[-1])
+    if not nome:
+        return erro(f"Tema desconhecido: <arg>{esc(args[-1])}</arg>. "
+                    f"<secondary>Opções: {esc(', '.join(jtheme.THEMES))}</secondary>")
+    try:
+        arq = jtheme._arquivo()
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        arq.write_text(nome + "\n", encoding="utf-8")
+    except OSError as e:
+        return erro(esc(str(e)))
+    os.environ.pop("JTHEME", None)   # a variável vence o arquivo; aqui o arquivo é o que vale
+    import importlib
+    importlib.reload(jtheme)
+    estilo_jshell = Style.from_dict(jtheme.estilo_jshell())
+    try:
+        if os.name == "posix" and os.isatty(1) and os.ttyname(1).startswith("/dev/tty"):
+            aplicar_paleta_tty()
+    except OSError:
+        pass
+    ok(f"Tema <info>{esc(jtheme.NOME)}</info> gravado.")
+    quem = "JShell e JWM já mudaram" if _recarregar_jwm() else "JShell já mudou; o JWM pega na próxima sessão"
+    imprimir(f"<secondary>{quem}; JBar e JDesk só na próxima sessão."
+             " Se tiver</secondary> <arg>export JTHEME=...</arg> <secondary>no ~/.bashrc, remova.</secondary>")
+    return 0
+
+
 @comando("help", "[comando]", "Mostra esta ajuda", "JShell")
 def cmd_help(args):
     if args:
@@ -1575,10 +1742,11 @@ def _executar_linha_classica(linha):
 MOTOR = None  # jbash.Motor quando o bash está disponível
 
 # Comandos do JShell que ficam NA FRENTE do bash (visual próprio). Para tudo o resto, vale o
-# bash de verdade. Um alias/função do usuário com o mesmo nome vence; `\\ls` ou `command ls`
+# bash de verdade. Um alias/função do usuário com o mesmo nome vence, exceto `ls`: o ls do
+# JShell é sempre o padrão (alias ls=eza do bashrc não rouba). `\\ls` ou `command ls`
 # forçam o do sistema; `jls` é sempre o bonito.
 NATIVOS_BONITOS = {"ls", "jls", "tree", "du", "df", "help", "clear", "cls", "exit", "quit", "sair",
-                   "history", "jcode", "jfiles", "open", "rank", "hud"}
+                   "history", "jcode", "jfiles", "open", "rank", "hud", "tema", "theme"}
 RE_META = re.compile(r"[|&;<>(){}$`\\!#\n]")
 RESERVADAS = {"if", "for", "while", "until", "case", "select", "function", "{", "[[", "time", "coproc", "!"}
 RE_PLANA = re.compile(r"[\w@%+=:,./~ -]+")
@@ -1669,7 +1837,9 @@ def _tentar_nativo(linha):
             return None
         tokens = novo + tokens[1:]
     nome = tokens[0]
-    if nome not in NATIVOS_BONITOS or nome not in COMANDOS or MOTOR.conhece(nome):
+    if nome not in NATIVOS_BONITOS or nome not in COMANDOS:
+        return None
+    if nome != "ls" and MOTOR.conhece(nome):
         return None
     fn, glob_ = COMANDOS[nome]
     try:
@@ -2250,6 +2420,63 @@ def carregar_rc():
         pass
 
 
+def importar_ambiente_login():
+    """JShell como shell de login: ninguém leu ~/.bash_profile/.bashrc, então PATH e variáveis
+    (~/.local/bin, cargo, JICONES, LANG...) faltam. Pede a um bash de login o ambiente e importa."""
+    if os.environ.get("JSHELL_ENV_OK") or IS_WIN or not shutil.which("bash"):
+        return
+    os.environ["JSHELL_ENV_OK"] = "1"
+    marca = b"\0--JSHELL-ENV--\0"
+    try:
+        r = subprocess.run(["bash", "-lic", "printf '\\0--JSHELL-ENV--\\0'; env -0"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return
+    if marca not in r.stdout:
+        return
+    ignorar = {"PWD", "OLDPWD", "SHLVL", "_", "JSHELL_ENV_OK"}
+    for item in r.stdout.split(marca, 1)[1].split(b"\0"):
+        k, sep, v = item.decode("utf-8", "replace").partition("=")
+        if not sep or not k or k in ignorar:
+            continue
+        if k == "PATH":   # sem duplicatas, mantendo a ordem
+            v = os.pathsep.join(dict.fromkeys(v.split(os.pathsep)))
+            os.environ[k] = v
+        elif k not in os.environ:
+            os.environ[k] = v
+
+
+def tema_tty():
+    """Paleta e fundo do console (tty1, tty2...) como o ~/.bashrc fazia; não faz nada em terminal gráfico."""
+    try:
+        if not (os.name == "posix" and os.isatty(1) and os.ttyname(1).startswith("/dev/tty")):
+            return
+    except OSError:
+        return
+    aplicar_paleta_tty()
+
+
+def _paleta_tty():
+    """16 cores do console: seguem o jtheme (se existir); senão, a paleta fixa do ~/.bashrc."""
+    t = getattr(jtheme, "T", None)
+    if t:
+        cores = [t["bg_deep"], t["red"], t["green"], t["yellow"], t["blue"], t["purple"], t["cyan"],
+                 t["ansi_white"], t["ansi_brightblack"], t["red"], t["green"], t["yellow"], t["blue"],
+                 t["purple"], t["cyan2"], t["ansi_brightwhite"]]
+        return [c.lstrip("#") for c in cores]
+    return ["121414", "fb4934", "b8bb26", "fabd2f", "83a598", "d3869b", "8ec07c", "d5c4a1",
+            "928374", "fe8019", "b8bb26", "fabd2f", "83a598", "d3869b", "8ec07c", "ebdbb2"]
+
+
+def aplicar_paleta_tty():
+    for i, cor in enumerate(_paleta_tty()):
+        sys.stdout.write(f"\x1b]P{i:X}{cor}")
+    sys.stdout.write("\x1b[40m\x1b[37m")
+    sys.stdout.flush()
+    limpar_tela()
+
+
 def iniciar_motor():
     """Sobe o bash escondido. Devolve o Motor ou None (JSHELL_MOTOR=off, sem bash, ou falha)."""
     if jbash is None or os.environ.get("JSHELL_MOTOR", "").lower() in ("off", "0", "no"):
@@ -2291,6 +2518,8 @@ def ler_comando(sessao):
 def main():
     global SESSAO, STATUS, MOTOR
 
+    tema_tty()
+    importar_ambiente_login()
     imprimir("<prompt>JShell</prompt>")
     MOTOR = iniciar_motor()
     if MOTOR is not None:
