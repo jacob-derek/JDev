@@ -10,15 +10,19 @@ Este é um WM X11 real: não roda dentro de Sway/Wayland nem junto de outro WM.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
 import os
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -57,12 +61,36 @@ COLOR_FOCUS = _T.FOCUS
 COLOR_FLOAT = _T.FLOAT
 COLOR_MODE = _T.MODE     # borda da janela ativa enquanto o modo resize está ligado
 BORDER = 2
+# Fade da cor da borda ao ganhar/perder foco (JWM_ANIM=0 desliga; JWM_ANIM_MS muda a duração).
+ANIM = os.environ.get("JWM_ANIM", "1").strip().lower() not in {"0", "no", "false", "off"}
+
+try:
+    ANIM_S = max(0.04, min(0.6, int(os.environ.get("JWM_ANIM_MS", "140")) / 1000))
+except ValueError:
+    ANIM_S = 0.14
+
+
+def _misturar(a: str, b: str, t: float) -> str:
+    """Cor entre a e b (#rrggbb), t de 0 a 1 (o mesmo cálculo do jtheme.misturar)."""
+    t = max(0.0, min(1.0, t))
+    ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(ca, cb, strict=True))
 
 GAP = _T.GAP         # espaço entre janelas em mosaico
 OUTER = _T.GAP       # espaço entre o mosaico e a borda do monitor
 PORTRAIT_ROWS = True  # monitor em pé (altura > largura): janelas empilhadas em linhas, não lado a lado
+DESK_TENTATIVAS, DESK_JANELA = 3, 60   # JDesk: reinicia até 3 vezes por minuto, depois desiste
 JDESK_BAR = _T.BAR_H  # faixa da barra do JDesk, no RODAPÉ do monitor primário (Super+Shift+B esconde)
 STATE_PATH = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jwm-state.json"
+JDEV_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jdev"  # cortina/pronto dos passarinhos
+try:  # teto de janelas por workspace (JWM_MAX_JANELAS=0 desliga). Diálogos não contam.
+    MAX_JANELAS = max(0, int(os.environ.get("JWM_MAX_JANELAS", "8")))
+except ValueError:
+    MAX_JANELAS = 8
+# Janelas novas nascem flutuantes (centralizadas, em cascata); Super+Espaço decide se viram mosaico.
+# JWM_ABRIR=mosaico volta ao comportamento antigo (nascer já no mosaico).
+ABRIR_FLUTUANTE = os.environ.get("JWM_ABRIR", "flutuante").strip().lower() not in {"mosaico", "tile", "tiling"}
 MIN_W = 180
 MIN_H = 100
 DEFAULT_MASTER_RATIO = 0.80
@@ -77,6 +105,23 @@ LAYOUT_SCRIPT = APP_DIR / "jwm-layout"
 FOCUS_FOLLOWS_MOUSE = os.environ.get("JWM_FOCUS_FOLLOWS_MOUSE", "0").strip().lower() in {"1", "yes", "true", "on"}
 
 
+def _enviar_toast(titulo: str, corpo: str) -> None:
+    """Notificação via D-Bus (quem mostra é o JToast). Roda numa thread: nunca trava o WM."""
+    try:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+        addr = DBusAddress("/org/freedesktop/Notifications", bus_name="org.freedesktop.Notifications",
+                           interface="org.freedesktop.Notifications")
+        msg = new_method_call(addr, "Notify", "susssasa{sv}i", ("JWM", 0, "", titulo, corpo, [], {}, 5000))
+        conn = open_dbus_connection(bus="SESSION")
+        try:
+            conn.send_and_get_reply(msg, timeout=2)
+        finally:
+            conn.close()
+    except Exception:
+        log.debug("não consegui enviar o aviso ao JToast", exc_info=True)
+
+
 @dataclass
 class Client:
     window: object
@@ -88,9 +133,13 @@ class Client:
     fullscreen: bool = False
     was_floating: bool = False
     mapped_by_wm: bool = False
+    dialog: bool = False      # diálogo/transitória: não conta no teto de janelas
+    auto: bool = False        # flutuante posicionada pelo JWM: ignora os pedidos de posição/tamanho do app
+    ign: int = 0              # quantos pedidos do app foram ignorados (só para logar o primeiro)
     weight: float = 1.0
     monitor: int = 0
     geom: tuple[int, int, int, int] = (80, 80, 800, 600)
+    border_hex: str = ""      # cor da borda neste instante (o fade parte dela)
 
 
 @dataclass
@@ -104,7 +153,7 @@ class Workspace:
 class JWM:
     """Small reparenting-free ICCCM/EWMH window manager for X11."""
 
-    def __init__(self, jdesk: bool = True):
+    def __init__(self, jdesk: bool = True, solo_bar: bool = False):
         self.dpy = display.Display()
         self.dpy.set_error_handler(self._xerror)
         self.screen = self.dpy.screen()
@@ -127,6 +176,10 @@ class JWM:
         self.running = True
         self.drag: Optional[dict] = None
         self.desktop_proc: Optional[subprocess.Popen] = None
+        self._desk_quedas: list[float] = []     # instantes (monotonic) das últimas quedas do JDesk
+        self.solo_bar = solo_bar                       # modo clean: sem JDesk, só a JBar como janela própria
+        self.bar_proc: Optional[subprocess.Popen] = None
+        self.bar_solo = False                          # a JBar solo está rodando (a faixa do rodapé é reservada)
         self.key_names: dict[int, str] = {}
         self.mode: Optional[str] = None   # None | "resize"
         self.bar_visible = True           # faixa da JBar reservada no rodapé?
@@ -148,6 +201,12 @@ class JWM:
         self.pix_float = self._color(COLOR_FLOAT)
         self.pix_mode = self._color(COLOR_MODE)
         self.pix_bg = self._color(COLOR_BG)
+        self._pix_cache: dict[str, int] = {}
+        self._anim: dict[int, list] = {}      # wid -> [inicio, cor_de, cor_para, cliente]
+        self._recarga: Optional[dict] = None   # recarga de cores em curso (esperando a cortina dos passarinhos)
+        self._pedir_recarga = False            # SIGUSR1 chegou
+        self._ultimo_aviso = 0.0
+        self._sig_r: Optional[int] = None
         self._claim_root()
         self._setup_ewmh()
         self._grab_keys()
@@ -157,6 +216,8 @@ class JWM:
         self._scan_existing_windows()
         if self.start_jdesk:
             self._start_desktop()
+        elif self.solo_bar:
+            self._start_solo_bar()
         log.info("JWM iniciado em %dx%d; log: %s", self.width, self.height, LOG_PATH)
 
     def _xerror(self, exc, request) -> None:
@@ -219,6 +280,49 @@ class JWM:
             log.info("JDesk iniciado (PID %s)", self.desktop_proc.pid)
         except OSError:
             log.exception("Não foi possível iniciar o JDesk")
+
+    def _check_desktop(self) -> None:
+        """Se o JDesk morreu, loga e reinicia. No máximo DESK_TENTATIVAS quedas em DESK_JANELA s:
+        passou disso, desiste (sem loop infinito) e deixa o JWM seguir sem desktop."""
+        proc = self.desktop_proc
+        if proc is None or proc.poll() is None or not self.running:
+            return
+        agora = time.monotonic()
+        self._desk_quedas = [t for t in self._desk_quedas if agora - t < DESK_JANELA] + [agora]
+        log.warning("JDesk encerrou (código %s); queda %d/%d na janela de %d s.",
+                    proc.returncode, len(self._desk_quedas), DESK_TENTATIVAS, DESK_JANELA)
+        self.desktop_proc = None
+        if len(self._desk_quedas) > DESK_TENTATIVAS:
+            log.error("JDesk caiu demais; não vou reiniciar de novo. Rode JDesk.py à mão para ver o erro.")
+            return
+        self.desktop_id = None
+        self._start_desktop()
+        self.arrange()
+
+    def _start_solo_bar(self) -> None:
+        """Modo clean (--no-ui): só a JBar, como janela própria na faixa do rodapé do monitor primário."""
+        script = APP_DIR / "JBar.py"
+        if not script.is_file():
+            log.warning("JBar.py não encontrado em %s; seguindo sem barra.", APP_DIR)
+            return
+        try:
+            self.bar_proc = subprocess.Popen(
+                [sys.executable, str(script), "--solo", "--wm-pid", str(os.getpid())], cwd=str(APP_DIR),
+                stdin=subprocess.DEVNULL, stdout=open(LOG_PATH, "a"), stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            self.bar_solo = True
+            log.info("JBar (modo clean) iniciada (PID %s)", self.bar_proc.pid)
+        except OSError:
+            log.exception("Não foi possível iniciar a JBar")
+
+    def _check_solo_bar(self) -> None:
+        """Se a JBar solo morreu, devolve a faixa do rodapé às janelas (em vez de deixar um buraco)."""
+        if self.bar_proc is not None and self.bar_proc.poll() is not None:
+            log.warning("JBar encerrou (código %s); liberando a faixa do rodapé.", self.bar_proc.returncode)
+            self.bar_proc = None
+            self.bar_solo = False
+            self.arrange()
 
     def _refresh_size(self) -> None:
         try:
@@ -331,8 +435,9 @@ class JWM:
         return self.monitors[index]
 
     def _bar_bottom(self, monitor_index: int) -> int:
-        """Altura reservada no RODAPÉ pela barra do JDesk; só existe no monitor primário e some com Super+Shift+B."""
-        if self.bar_visible and self.desktop_id is not None and monitor_index == self.desk_monitor:
+        """Altura reservada no RODAPÉ pela JBar (a do JDesk ou a solo do modo clean); só existe no monitor
+        primário e some com Super+Shift+B."""
+        if self.bar_visible and (self.desktop_id is not None or self.bar_solo) and monitor_index == self.desk_monitor:
             return JDESK_BAR
         return 0
 
@@ -341,7 +446,13 @@ class JWM:
         c = self.clients.get(self.active) if self.active is not None else None
         ws = self.workspaces[self.current_ws]
         dados = {"pid": os.getpid(), "bar": self.bar_visible, "mode": self.mode, "split": ws.next_orient,
-                 "title": (c.title if c else "") or "", "ws": self.current_ws + 1}
+                 "title": (c.title if c else "") or "", "ws": self.current_ws + 1,
+                 # para a JBar solo: quantos workspaces, quais têm janelas (0-based) e onde fica a faixa dela
+                 "n_ws": len(self.workspaces),
+                 "ws_used": [i for i, w in enumerate(self.workspaces) if w.clients]}
+        if self.bar_solo:
+            mx, my, mw, mh = self._monitor_rect(self.desk_monitor)
+            dados["bar_rect"] = [mx, my + mh - JDESK_BAR, mw, JDESK_BAR]
         texto = json.dumps(dados, ensure_ascii=False)
         if texto == self._state_json:
             return
@@ -390,7 +501,7 @@ class JWM:
             ("Left", X.ShiftMask), ("Right", X.ShiftMask), ("Up", X.ShiftMask), ("Down", X.ShiftMask),
             ("Left", X.ControlMask), ("Right", X.ControlMask), ("Up", X.ControlMask), ("Down", X.ControlMask),
             ("Escape", X.ShiftMask),
-            ("b", 0), ("v", 0), ("t", 0), ("r", 0), ("b", X.ShiftMask),
+            ("b", 0), ("v", 0), ("t", 0), ("r", 0), ("b", X.ShiftMask), ("c", X.ShiftMask),
         ]
         for keysym_name, extra in bindings:
             code = self.dpy.keysym_to_keycode(XK.string_to_keysym(keysym_name))
@@ -512,15 +623,24 @@ class JWM:
                     monitor = self.clients[parent.id].monitor
             except Exception:
                 pass
+            dialogo = self._is_dialog(win, klass, title) or trans
+            if not dialogo and not already_mapped and self._lotado() and self._recusar(win, title or klass):
+                return
+            novo_flutuante = ABRIR_FLUTUANTE and not already_mapped and not dialogo
             c = Client(window=win, wid=wid, title=title, wm_class=klass,
                        workspace=self.current_ws,
-                       floating=self._is_dialog(win, klass, title) or trans,
+                       floating=dialogo or novo_flutuante, dialog=dialogo, auto=novo_flutuante,
                        monitor=monitor, geom=geom)
-            if c.floating:
+            if novo_flutuante:
+                c.geom = self._rect_novo(c.monitor)
+            elif c.floating:
                 mx, my, mw, mh = self._monitor_rect(c.monitor)
                 gx, gy, gw, gh = c.geom
                 bot = self._bar_bottom(c.monitor)
-                if gx + gw <= mx or gx >= mx + mw or gy + gh <= my or gy >= my + mh - bot:
+                # Janela sem posição própria nasce em (0,0): num monitor que NÃO começa em 0,0 isso já cai
+                # "fora" e centraliza, mas no monitor da origem ficava colada no canto. Centraliza nos dois casos.
+                sem_posicao = (gx, gy) in ((0, 0), (mx, my))
+                if sem_posicao or gx + gw <= mx or gx >= mx + mw or gy + gh <= my or gy >= my + mh - bot:
                     gx, gy = mx + (mw - min(gw, mw)) // 2, my + (mh - bot - min(gh, mh - bot)) // 2
                 c.geom = (gx, gy, min(gw, mw), min(gh, max(MIN_H, mh - bot)))
             self.clients[wid] = c
@@ -545,6 +665,121 @@ class JWM:
             return
         except Exception:
             log.exception("Falha ao gerenciar janela 0x%x", wid)
+
+    # ── teto de janelas, janelas novas flutuantes e avisos ──
+    def _lotado(self) -> bool:
+        """O workspace atual já tem o máximo de janelas (JWM_MAX_JANELAS)? Diálogos não contam."""
+        if not MAX_JANELAS:
+            return False
+        ws = self.workspaces[self.current_ws]
+        return sum(1 for w in ws.clients if w in self.clients and not self.clients[w].dialog) >= MAX_JANELAS
+
+    def _aviso_cheio(self) -> None:
+        self._avisar("Workspace cheio", f"Limite de {MAX_JANELAS} janelas neste workspace. "
+                                        "Feche alguma antes de abrir outra.")
+
+    def _recusar(self, win, nome: str) -> bool:
+        """Workspace cheio: não gerencia a janela nova e pede que ela feche (WM_DELETE_WINDOW).
+        Sem esse protocolo não mato o cliente (um app com várias janelas cairia inteiro): devolve False e
+        a janela é gerenciada normalmente."""
+        try:
+            if self.a["WM_DELETE_WINDOW"] not in (win.get_wm_protocols() or []):
+                return False
+            ev = protocol.event.ClientMessage(
+                window=win, client_type=self.a["WM_PROTOCOLS"],
+                data=(32, [self.a["WM_DELETE_WINDOW"], X.CurrentTime, 0, 0, 0]),
+            )
+            win.send_event(ev, event_mask=0, propagate=False)
+        except error.BadWindow:
+            return True
+        log.warning("workspace %d cheio (%d janelas): recusei '%s'", self.current_ws + 1, MAX_JANELAS, nome or "sem título")
+        self._aviso_cheio()
+        return True
+
+    def _rect_novo(self, monitor: int) -> tuple[int, int, int, int]:
+        """Retângulo de uma janela nova flutuante: 3/5 x 2/3 da área útil, centralizado, em cascata
+        (uma não esconde a outra exatamente)."""
+        mx, my, mw, mh = self._monitor_rect(monitor)
+        bot = self._bar_bottom(monitor)
+        w, h = min(mw, max(MIN_W, mw * 3 // 5)), min(mh - bot, max(MIN_H, (mh - bot) * 2 // 3))
+        n = sum(1 for c in self._visible_clients() if c.floating and not c.dialog and c.monitor == monitor)
+        d = (n % 6) * 30 - 75
+        x = max(mx, min(mx + (mw - w) // 2 + d, mx + mw - w))
+        y = max(my, min(my + (mh - bot - h) // 2 + d, my + mh - bot - h))
+        return (x, y, w, h)
+
+    def _avisar(self, titulo: str, corpo: str) -> None:
+        """Notificação pelo JToast, se ele existir (JToast.py ao lado + D-Bus de sessão); senão só o log."""
+        log.info("aviso: %s — %s", titulo, corpo)
+        agora = time.monotonic()
+        if agora - self._ultimo_aviso < 1.0:
+            return
+        if not (APP_DIR / "JToast.py").is_file() or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            return
+        self._ultimo_aviso = agora
+        threading.Thread(target=_enviar_toast, args=(titulo, corpo), daemon=True).start()
+
+    # ── recarga de cores (Super+Shift+C ou SIGUSR1) ──
+    def recarregar_cores(self) -> None:
+        """Relê o jtheme e repinta as bordas sem reiniciar a sessão. Com o jbirds.py, a cortina de
+        passarinhos cobre a troca (mesmo protocolo cortina/pronto do jwm-session; JBIRDS=0 desliga)."""
+        if self._recarga is not None:
+            return
+        script = APP_DIR / "jbirds.py"
+        if os.environ.get("JBIRDS", "1").strip() != "0" and script.is_file():
+            try:
+                JDEV_CACHE.mkdir(parents=True, exist_ok=True)
+                for nome in ("pronto", "cortina"):
+                    (JDEV_CACHE / nome).unlink(missing_ok=True)
+                args = [sys.executable, str(script)] + (["--sem-ui"] if self.solo_bar else [])
+                proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=open(LOG_PATH, "a"),
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+                self._recarga = {"t0": time.monotonic(), "proc": proc}
+                return
+            except OSError:
+                log.exception("Não foi possível iniciar o jbirds; recarregando sem ele")
+        self._aplicar_tema()
+
+    def _tick_recarga(self) -> None:
+        r = self._recarga
+        if r is None:
+            return
+        if (JDEV_CACHE / "cortina").exists() or r["proc"].poll() is not None or time.monotonic() - r["t0"] > 2.0:
+            self._recarga = None
+            self._aplicar_tema()
+            try:
+                (JDEV_CACHE / "pronto").touch()   # libera a cortina: os passarinhos voam
+            except OSError:
+                pass
+
+    def _aplicar_tema(self) -> None:
+        global COLOR_BG, COLOR_BORDER, COLOR_FOCUS, COLOR_FLOAT, COLOR_MODE
+        if not isinstance(_T, types.ModuleType):
+            self._avisar("JWM", "jtheme.py não encontrado: não há tema para recarregar.")
+            return
+        os.environ.pop("JTHEME", None)   # na recarga vale o arquivo ~/.config/jdev/theme (o que `tema` grava)
+        try:
+            importlib.reload(_T)
+        except Exception:
+            log.exception("Falha ao recarregar o jtheme")
+            self._avisar("JWM", "Não consegui recarregar o tema (veja ~/.cache/jwm.log).")
+            return
+        COLOR_BG, COLOR_BORDER, COLOR_FOCUS = _T.PANE_BG, _T.BORDER, _T.FOCUS
+        COLOR_FLOAT, COLOR_MODE = _T.FLOAT, _T.MODE
+        self.pix_focus, self.pix_border = self._color(COLOR_FOCUS), self._color(COLOR_BORDER)
+        self.pix_float, self.pix_mode, self.pix_bg = self._color(COLOR_FLOAT), self._color(COLOR_MODE), self._color(COLOR_BG)
+        self._pix_cache.clear()
+        self._anim.clear()
+        for c in self.clients.values():
+            c.border_hex = ""         # sem cor anterior: repinta direto, sem fade
+            self._set_border(c)
+        try:
+            self.dpy.flush()
+        except Exception:
+            pass
+        nome = getattr(_T, "NOME", "?")
+        log.info("Cores recarregadas (tema %s)", nome)
+        self._avisar("JWM", f"Cores recarregadas: {nome}")
 
     def _grab_window_buttons(self, win, wid: int) -> None:
         """Implementa foco por clique sem perder o clique original do aplicativo.
@@ -593,6 +828,24 @@ class JWM:
         return [c for c in self._visible_clients()
                 if c.monitor == monitor and not c.floating and not c.fullscreen]
 
+    def _onde_dividir(self, tree: Arvore, area, orient):
+        """(folha, orientação) onde uma janela nova cabe respeitando MIN_W/MIN_H; (False, None) se não cabe."""
+        def cabe(r, o):
+            return (r[2] - GAP) // 2 >= MIN_W if o == "h" else (r[3] - GAP) // 2 >= MIN_H
+        if not tree.folhas:
+            return None, "h"
+        # 1º a janela focada, depois as maiores
+        cand = [self.active] if self.active in tree.folhas else []
+        cand += sorted((w for w in tree.folhas if w not in cand),
+                       key=lambda w: -(tree.folhas[w].rect[2] * tree.folhas[w].rect[3]))
+        for w in cand:
+            r = tree.folhas[w].rect
+            prefer = orient or ("h" if r[2] >= r[3] else "v")
+            for o in (prefer, "v" if prefer == "h" else "h"):
+                if cabe(r, o):
+                    return w, o
+        return False, None
+
     def _sync_tree(self, monitor: int, ids: list[int], area: tuple[int, int, int, int]) -> Arvore:
         """Deixa a árvore deste monitor/workspace com exatamente as janelas `ids`.
         Quem saiu (fechou, virou flutuante, mudou de workspace/monitor) é removido e o espaço volta
@@ -602,16 +855,17 @@ class JWM:
         wanted = set(ids)
         for wid in [w for w in tree.ids() if w not in wanted]:
             tree.remover(wid)
+        self._sem_lugar = []
         for wid in ids:
             if wid in tree:
                 continue
             tree.layout(*area, GAP, MIN_W, MIN_H)               # atualiza os retângulos antes de dividir
-            alvo = self.active if self.active in tree else None
             orient = ws.next_orient
+            alvo, orient = self._onde_dividir(tree, area, orient)
+            if alvo is False:                                   # nenhuma folha comporta outra janela
+                self._sem_lugar.append(wid)
+                continue
             ws.next_orient = None
-            if orient is None:
-                r = tree.folhas[alvo].rect if alvo in tree.folhas else area
-                orient = "h" if r[2] >= r[3] else "v"
             tree.inserir(wid, alvo, orient)
         return tree
 
@@ -631,6 +885,13 @@ class JWM:
             ax, ay = mx + OUTER, area_y + OUTER
             aw, ah = max(MIN_W, mw - 2 * OUTER), max(MIN_H, area_h - 2 * OUTER)
             tree = self._sync_tree(monitor_index, [c.wid for c in tile], (ax, ay, aw, ah))
+            for wid in self._sem_lugar:               # não coube no mosaico: vira flutuante, centralizada
+                c = self.clients[wid]
+                w, h = min(mw, max(MIN_W, mw * 3 // 5)), min(mh - bot, max(MIN_H, mh * 2 // 3))
+                c.geom = (mx + (mw - w) // 2, my + (mh - bot - h) // 2, w, h)
+                c.floating = True
+                log.info("sem espaço no mosaico: 0x%x virou flutuante", wid)
+            tile = [c for c in tile if c.wid not in self._sem_lugar]
             if full:
                 self._place(full, mx, my, mw, mh, border=0)
             elif tile:
@@ -649,9 +910,11 @@ class JWM:
             w = min(bx2 - bx1, max(MIN_W, w))
             h = min(by2 - by1, max(MIN_H, h))
             x = max(bx1, min(x, bx2 - w))
-            toca_jdesk = self.desktop_id is not None and x < m0x + m0w and x + w > m0x
-            y = max(by1, min(y, by2 - h))
+            toca_jdesk = (self.desktop_id is not None or self.bar_solo) and x < m0x + m0w and x + w > m0x
             bot0 = self._bar_bottom(self.desk_monitor)
+            if toca_jdesk and bot0:                    # mais alta que a área útil: encolhe (senão cobriria a barra)
+                h = min(h, max(MIN_H, m0y + m0h - bot0 - by1))
+            y = max(by1, min(y, by2 - h))
             if toca_jdesk and bot0:                    # não deixa a flutuante cobrir a faixa da barra
                 barra_y = m0y + m0h - bot0
                 if y < m0y + m0h and y + h > barra_y:
@@ -697,20 +960,72 @@ class JWM:
         try:
             # _place: tira o border_pixel do configure e pinta depois
             c.window.configure(x=int(x), y=int(y), width=iw, height=ih, border_width=border)
-            c.window.change_attributes(border_pixel=self.pix_focus if c.wid == self.active else
-                                       (self.pix_float if c.floating else self.pix_border))
+            if c.wid not in self._anim:      # fade em curso: quem pinta é o _tick_anim
+                alvo = self._hex_borda(c, com_modo=False)
+                c.window.change_attributes(border_pixel=self._pix(alvo))
+                c.border_hex = alvo
             c.geom = (int(x), int(y), w, h)
         except error.BadWindow:
             pass
 
-    # _set_border
+    # ── cor e fade da borda ──
+    def _pix(self, hexcor: str) -> int:
+        """Pixel para #rrggbb (com cache). Em tela TrueColor alocar uma cor não gasta a paleta."""
+        p = self._pix_cache.get(hexcor)
+        if p is None:
+            try:
+                r, g, b = (int(hexcor[k:k + 2], 16) * 257 for k in (1, 3, 5))
+                p = self.screen.default_colormap.alloc_color(r, g, b).pixel
+            except Exception:
+                p = self._color(hexcor)
+            if len(self._pix_cache) < 512:
+                self._pix_cache[hexcor] = p
+        return p
+
+    def _hex_borda(self, c: Client, com_modo: bool = True) -> str:
+        if c.wid == self.active:
+            return COLOR_MODE if (com_modo and self.mode) else COLOR_FOCUS
+        return COLOR_FLOAT if c.floating else COLOR_BORDER
+
     def _set_border(self, c: Client) -> None:
         try:
-            pixel = self.pix_focus if c.wid == self.active else (self.pix_float if c.floating else self.pix_border)
-            if self.mode and c.wid == self.active:
-                pixel = self.pix_mode
-            c.window.change_attributes(border_pixel=pixel)
+            alvo = self._hex_borda(c)
+            atual = c.border_hex
+            if not ANIM or not atual or atual == alvo:
+                self._anim.pop(c.wid, None)
+                c.border_hex = alvo
+                c.window.change_attributes(border_pixel=self._pix(alvo))
+                return
+            em_curso = self._anim.get(c.wid)
+            if em_curso is None or em_curso[2] != alvo:     # recomeça do ponto onde a cor está agora
+                self._anim[c.wid] = [time.monotonic(), atual, alvo, c]
         except error.BadWindow:
+            self._anim.pop(c.wid, None)
+
+    def _tick_anim(self) -> None:
+        """Avança o fade de todas as bordas em transição (chamado pelo laço principal, ~60 vezes por s)."""
+        if not self._anim:
+            return
+        agora = time.monotonic()
+        for wid in list(self._anim):
+            inicio, de, para, c = self._anim[wid]
+            t = (agora - inicio) / ANIM_S
+            fim = t >= 1.0
+            cor = para if fim else _misturar(de, para, 1 - (1 - t) ** 3)    # ease-out: começa rápido, assenta suave
+            try:
+                c.window.change_attributes(border_pixel=self._pix(cor))
+                c.border_hex = cor
+            except error.BadWindow:
+                fim = True
+            except Exception:
+                log.exception("Erro no fade da borda (ignorado)")
+                fim = True
+                c.border_hex = ""
+            if fim:
+                self._anim.pop(wid, None)
+        try:
+            self.dpy.flush()
+        except Exception:
             pass
 
 
@@ -840,6 +1155,7 @@ class JWM:
             return
         c = self.clients[self.active]
         if c.floating:
+            c.auto = False
             x, y, w, h = c.geom
             if direction == "left": w -= RESIZE_STEP
             elif direction == "right": w += RESIZE_STEP
@@ -859,6 +1175,7 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
+        c.auto = False
         if not c.floating:
             # Retângulo confortável centralizado no monitor da janela ativa.
             mx, my, mw, mh = self._monitor_rect(c.monitor)
@@ -941,6 +1258,9 @@ class JWM:
             log.error("Falha ao executar %r: %s", argv, exc)
 
     def launch_terminal(self) -> None:
+        if self._lotado():
+            self._aviso_cheio()
+            return
         jterm = APP_DIR / "JTerm.py"
         if jterm.is_file():
             self.launch([sys.executable, str(jterm)])
@@ -954,6 +1274,9 @@ class JWM:
 
     def launch_file_manager(self) -> None:
         """Abre a pasta pessoal no gerenciador instalado, com fallback via xdg-open."""
+        if self._lotado():
+            self._aviso_cheio()
+            return
         for name in ("thunar", "pcmanfm", "pcmanfm-qt", "spacefm", "xfe", "nemo", "dolphin", "nautilus"):
             executable = shutil.which(name)
             if executable:
@@ -1005,6 +1328,17 @@ class JWM:
         self.arrange()
         if self.active is None:
             self.focus_step(1)
+
+    def request_quit(self) -> None:
+        script = Path(__file__).resolve().parent / "jbye.py"
+        if script.exists():
+            try:
+                subprocess.Popen([sys.executable, str(script)], cwd=str(Path.home()),
+                                 start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except OSError:
+                pass
+        self.running = False
 
     def _property_values(self, win, atom) -> list[int]:
         try:
@@ -1059,7 +1393,8 @@ class JWM:
         elif k == "e" and not shift and not ctrl:
             self.launch_file_manager()
         elif k == "q" and shift:
-            self.running = False
+            self.request_quit()
+
         elif k == "q" and not shift:
             self.close_active()
         elif k == "f" and not shift:
@@ -1078,6 +1413,8 @@ class JWM:
             tree = self.workspaces[self.current_ws].trees.get(c.monitor) if c else None
             if tree is not None and tree.alternar_divisao(c.wid):
                 self.arrange()
+        elif k == "c" and shift and not ctrl:
+            self.recarregar_cores()
         elif k == "r" and not shift and not ctrl:
             self._enter_mode("resize")
         elif k == "escape" and shift:
@@ -1109,6 +1446,7 @@ class JWM:
         c = self.clients[self.active]
         if not c.floating:
             return
+        c.auto = False
         x, y, w, h = c.geom
         if direction == "left": x -= MOVE_STEP
         elif direction == "right": x += MOVE_STEP
@@ -1130,6 +1468,7 @@ class JWM:
         if button not in (1, 3):
             return
         self.focus(wid)
+        c.auto = False
         if not c.floating:
             x, y, w, h = c.geom
             c.floating = True
@@ -1194,6 +1533,8 @@ class JWM:
             if wid in self.clients:
                 self.focus(wid)
                 self.close_active()
+        elif typ == self.a["_NET_CURRENT_DESKTOP"] and data:
+            self.switch_workspace(int(data[0]))
         elif typ == self.a["_NET_WM_STATE"] and wid in self.clients:
             c = self.clients[wid]
             # action 0=remove, 1=add, 2=toggle; handle fullscreen atom in either slot
@@ -1203,6 +1544,18 @@ class JWM:
                 want = (action == 1) or (action == 2 and not c.fullscreen)
                 c.fullscreen = want
                 self.arrange()
+
+    def _confirmar_geom(self, c: Client) -> None:
+        """ConfigureNotify sintético (ICCCM): diz ao app onde a janela realmente está."""
+        x, y, w, h = c.geom
+        try:
+            ev = protocol.event.ConfigureNotify(
+                window=c.window, event=c.window, x=x, y=y,
+                width=max(1, w - 2 * BORDER), height=max(1, h - 2 * BORDER),
+                border_width=BORDER, above_sibling=X.NONE, override=False)
+            c.window.send_event(ev, event_mask=X.StructureNotifyMask, propagate=False)
+        except error.BadWindow:
+            pass
 
     def _configure_request(self, ev) -> None:
         wid = ev.window.id
@@ -1222,6 +1575,14 @@ class JWM:
                 ev.window.configure(**values)
             except error.BadWindow:
                 pass
+            return
+        if c.floating and c.auto:
+            # Posicionada pelo JWM: o app (ex.: Firefox restaurando a posição da sessão) não manda mais.
+            # Mexer na janela (arrastar, Super+setas, redimensionar, Super+Espaço) devolve o controle ao app.
+            if not c.ign:
+                log.info("ignorando pedido de posição/tamanho de '%s' (%s)", c.title or c.wm_class, values)
+            c.ign += 1
+            self._confirmar_geom(c)
             return
         if c.floating:
             x, y, w, h = c.geom
@@ -1287,6 +1648,15 @@ class JWM:
         o WM parado não gasta CPU, e um erro num evento não derruba a sessão."""
         fd = self.dpy.fileno()
         next_poll = time.monotonic() + HOTPLUG_POLL
+        # SIGUSR1 (ex.: `tema` do JShell) = recarregar cores. O pipe acorda o select na hora.
+        self._sig_r, sig_w = os.pipe()
+        os.set_blocking(self._sig_r, False)
+        os.set_blocking(sig_w, False)
+        try:
+            signal.set_wakeup_fd(sig_w)
+            signal.signal(signal.SIGUSR1, lambda *_: setattr(self, "_pedir_recarga", True))
+        except (ValueError, OSError):
+            log.warning("Sem SIGUSR1: a recarga de cores só funciona pelo atalho")
         try:
             while self.running:
                 while self.dpy.pending_events():
@@ -1299,22 +1669,50 @@ class JWM:
                 if not self.running:
                     break
                 self._write_state()
+                self._tick_anim()
+                if self._pedir_recarga:
+                    self._pedir_recarga = False
+                    self.recarregar_cores()
+                self._tick_recarga()
                 now = time.monotonic()
                 if now >= next_poll:
                     try:
                         self._poll_outputs()
+                        self._check_solo_bar()
+                        self._check_desktop()
                     except Exception:
                         log.exception("Erro ao checar monitores (ignorado)")
                     next_poll = time.monotonic() + (0.3 if self._layout_proc else HOTPLUG_POLL)
                     continue
-                select.select([fd], [], [], max(0.01, next_poll - now))
+                espera = 0.016 if (self._anim or self._recarga) else max(0.01, next_poll - now)
+                lidos, _, _ = select.select([fd, self._sig_r], [], [], min(espera, max(0.01, next_poll - now)))
+                if self._sig_r in lidos:
+                    try:
+                        os.read(self._sig_r, 256)
+                    except OSError:
+                        pass
         except KeyboardInterrupt:
             pass
         finally:
+            try:
+                signal.set_wakeup_fd(-1)
+            except (ValueError, OSError):
+                pass
             self.shutdown()
 
     def shutdown(self) -> None:
         log.info("Encerrando JWM")
+        # Deixa uma cortina escura cobrir o desktop antes do X encerrar.
+        birds = None
+        if os.environ.get("JBIRDS", "1").strip() != "0":
+            try:
+                script = APP_DIR / "jbirds.py"
+                if script.is_file():
+                    birds = subprocess.Popen([sys.executable, str(script), "--saida"])
+                    birds.wait(timeout=1.5)
+            except (OSError, subprocess.SubprocessError):
+                if birds and birds.poll() is None:
+                    birds.kill()
         try:
             STATE_PATH.unlink(missing_ok=True)
         except OSError:
@@ -1339,6 +1737,12 @@ class JWM:
                     self.desktop_proc.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
                     self.desktop_proc.kill()
+            if self.bar_proc and self.bar_proc.poll() is None:
+                self.bar_proc.terminate()
+                try:
+                    self.bar_proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    self.bar_proc.kill()
             try:
                 self.root.change_property(self.a["_NET_ACTIVE_WINDOW"], Xatom_window(), 32, [X.NONE])
                 self.root.delete_property(self.a["_NET_SUPPORTING_WM_CHECK"])
@@ -1368,12 +1772,14 @@ def Xatom_cardinal():
 def main() -> int:
     parser = argparse.ArgumentParser(description="JWM: window manager X11 do ecossistema J")
 
-    parser.add_argument("--no-jdesk", "--no-ui", dest="no_jdesk", action="store_true",
-                        help="não iniciar o JDesk (sem JBar): só o WM, sistema liso")
+    parser.add_argument("--no-jdesk", "--no-ui", dest="clean", action="store_true",
+                        help="modo clean: sem JDesk, só o WM e a JBar no rodapé (Super+Shift+B mostra/esconde)")
+    parser.add_argument("--bare", action="store_true",
+                        help="só o WM, sem JDesk e sem JBar (sistema liso)")
 
     args = parser.parse_args()
     try:
-        JWM(jdesk=not args.no_jdesk).run()
+        JWM(jdesk=not (args.clean or args.bare), solo_bar=args.clean and not args.bare).run()
     except SystemExit as exc:
         return int(exc.code or 0)
     except Exception:
