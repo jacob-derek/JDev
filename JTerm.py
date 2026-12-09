@@ -126,6 +126,71 @@ BLINK_MS = 530
 
 
 # ── Backends de PTY ──────────────────────────────────────────────────────────
+
+# ── Sixel: decodifica DCS ... ST e desenha a imagem sobre o texto ──
+SIXEL_RE = re.compile(r"\x1bP[^\x1b]*?q(.*?)\x1b\\", re.S)
+
+def decode_sixel(body):
+    """Retorna PIL Image RGB ou None. Suporta paleta #i;2;r;g;b, RLE !n,
+    $ (volta pra esquerda) e - (proxima faixa de 6px)."""
+    try:
+        from PIL import Image as PILImage
+    except ImportError:
+        return None
+    paleta, pixels, max_x, max_y = {}, {}, 0, 0
+    x = y = 0
+    cor = 0
+    i, n = 0, len(body)
+    while i < n:
+        c = body[i]
+        if c == "#":
+            m = re.match(r"#(\d+)(?:;(\d+);(\d+);(\d+);(\d+))?", body[i:])
+            if not m:
+                break
+            idx = int(m.group(1))
+            if m.group(2) is not None:
+                r, g, b = (int(m.group(k)) * 255 // 100 for k in (3, 4, 5))
+                paleta[idx] = (r, g, b)
+            else:
+                cor = idx
+            i += m.end()
+        elif c == "!":
+            m = re.match(r"!(\d+)(.)", body[i:], re.S)
+            if not m:
+                break
+            rep, ch = int(m.group(1)), m.group(2)
+            for _ in range(rep):
+                mask = ord(ch) - 63
+                for dy in range(6):
+                    if mask >> dy & 1:
+                        pixels[(x, y + dy)] = cor
+                        max_x, max_y = max(max_x, x), max(max_y, y + dy)
+                x += 1
+            i += m.end()
+        elif c == "$":
+            x = 0; i += 1
+        elif c == "-":
+            x = 0; y += 6; i += 1
+        elif c == '"':
+            m = re.match(r'"[\d;]*', body[i:])
+            i += m.end() if m else 1
+        elif "?" <= c <= "~":
+            mask = ord(c) - 63
+            for dy in range(6):
+                if mask >> dy & 1:
+                    pixels[(x, y + dy)] = cor
+                    max_x, max_y = max(max_x, x), max(max_y, y + dy)
+            x += 1; i += 1
+        else:
+            i += 1
+    if not pixels:
+        return None
+    img = PILImage.new("RGB", (max_x + 1, max_y + 1), (0, 0, 0))
+    px = img.load()
+    for (px_x, px_y), idx in pixels.items():
+        px[px_x, px_y] = paleta.get(idx, (255, 255, 255))
+    return img
+
 class UnixPty:
     def __init__(self, argv, rows, cols, env, cwd):
         import fcntl
@@ -412,6 +477,8 @@ class PtyPane(tk.Frame):
         self._primary_owned = False
         self._primary_cache = (None, b"")
         self.tags = {}            # estilo -> nome da tag do Tk
+        self._sixel_label = None  # overlay de imagem Sixel
+        self._sixel_photo = None
         self.style_cache = {}     # (campos do Char, é_cursor) -> estilo
         self.color_cache = {}
         self.line_cache = {}      # linha da tela -> runs atualmente desenhados
@@ -788,6 +855,28 @@ class PtyPane(tk.Frame):
         self.safe_render()
 
     # ── emulação ──
+    def _sixel_clear(self):
+        if self._sixel_label is not None:
+            self._sixel_label.destroy()
+            self._sixel_label = None
+            self._sixel_photo = None
+
+    def _sixel_show(self, body):
+        img = decode_sixel(body)
+        if img is None:
+            return
+        try:
+            from PIL import ImageTk
+            photo = ImageTk.PhotoImage(img)
+        except Exception:
+            return
+        self._sixel_clear()
+        label = tk.Label(self.text, image=photo, bd=0, highlightthickness=0)
+        label.place(x=PAD + self.screen.cursor.x * self.cw,
+                    y=PAD + self.screen.cursor.y * self.lh)
+        label.lift()
+        self._sixel_label, self._sixel_photo = label, photo
+
     def feed(self, data):
         if self.pending:
             data, self.pending = self.pending + data, ""
@@ -795,6 +884,29 @@ class PtyPane(tk.Frame):
         if m:
             self.pending = data[m.start():]
             data = data[:m.start()]
+        # Sixel: intercepta antes do pyte (que nao entende DCS de imagem)
+        if "\x1bP" in data:
+            partes, ultimo = [], 0
+            for m in SIXEL_RE.finditer(data):
+                partes.append((data[ultimo:m.start()], m.group(1)))
+                ultimo = m.end()
+            if partes:
+                resto = data[ultimo:]
+                for antes, corpo in partes:
+                    if antes:
+                        self.feed(antes)
+                    self._sixel_show(corpo)
+                if resto:
+                    self.feed(resto)
+                return
+            # DCS cortado entre blocos: guarda tudo como pendente
+            corte = data.index("\x1bP")
+            if corte:
+                self.feed(data[:corte])
+            self.pending = data[corte:]
+            return
+        if "\x1b[2J" in data or "\x1b[3J" in data:
+            self._sixel_clear()
         pos = 0
         for m in ALT_SCREEN_RE.finditer(data):
             self.stream.feed(data[pos:m.start()])
@@ -817,6 +929,7 @@ class PtyPane(tk.Frame):
             s.erase_in_display(2)
             s.cursor_position()
         elif not enable and self.alt_saved is not None:
+            self._sixel_clear()
             rows, cx, cy = self.alt_saved
             self.alt_saved = None
             s.erase_in_display(2)

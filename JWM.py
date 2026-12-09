@@ -134,6 +134,8 @@ class Client:
     was_floating: bool = False
     mapped_by_wm: bool = False
     dialog: bool = False      # diálogo/transitória: não conta no teto de janelas
+    auto: bool = False        # flutuante posicionada pelo JWM: ignora os pedidos de posição/tamanho do app
+    ign: int = 0              # quantos pedidos do app foram ignorados (só para logar o primeiro)
     weight: float = 1.0
     monitor: int = 0
     geom: tuple[int, int, int, int] = (80, 80, 800, 600)
@@ -627,7 +629,7 @@ class JWM:
             novo_flutuante = ABRIR_FLUTUANTE and not already_mapped and not dialogo
             c = Client(window=win, wid=wid, title=title, wm_class=klass,
                        workspace=self.current_ws,
-                       floating=dialogo or novo_flutuante, dialog=dialogo,
+                       floating=dialogo or novo_flutuante, dialog=dialogo, auto=novo_flutuante,
                        monitor=monitor, geom=geom)
             if novo_flutuante:
                 c.geom = self._rect_novo(c.monitor)
@@ -1153,6 +1155,7 @@ class JWM:
             return
         c = self.clients[self.active]
         if c.floating:
+            c.auto = False
             x, y, w, h = c.geom
             if direction == "left": w -= RESIZE_STEP
             elif direction == "right": w += RESIZE_STEP
@@ -1172,6 +1175,7 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
+        c.auto = False
         if not c.floating:
             # Retângulo confortável centralizado no monitor da janela ativa.
             mx, my, mw, mh = self._monitor_rect(c.monitor)
@@ -1442,6 +1446,7 @@ class JWM:
         c = self.clients[self.active]
         if not c.floating:
             return
+        c.auto = False
         x, y, w, h = c.geom
         if direction == "left": x -= MOVE_STEP
         elif direction == "right": x += MOVE_STEP
@@ -1463,6 +1468,7 @@ class JWM:
         if button not in (1, 3):
             return
         self.focus(wid)
+        c.auto = False
         if not c.floating:
             x, y, w, h = c.geom
             c.floating = True
@@ -1539,6 +1545,18 @@ class JWM:
                 c.fullscreen = want
                 self.arrange()
 
+    def _confirmar_geom(self, c: Client) -> None:
+        """ConfigureNotify sintético (ICCCM): diz ao app onde a janela realmente está."""
+        x, y, w, h = c.geom
+        try:
+            ev = protocol.event.ConfigureNotify(
+                window=c.window, event=c.window, x=x, y=y,
+                width=max(1, w - 2 * BORDER), height=max(1, h - 2 * BORDER),
+                border_width=BORDER, above_sibling=X.NONE, override=False)
+            c.window.send_event(ev, event_mask=X.StructureNotifyMask, propagate=False)
+        except error.BadWindow:
+            pass
+
     def _configure_request(self, ev) -> None:
         wid = ev.window.id
         if self.desktop_id and wid == self.desktop_id:
@@ -1557,6 +1575,14 @@ class JWM:
                 ev.window.configure(**values)
             except error.BadWindow:
                 pass
+            return
+        if c.floating and c.auto:
+            # Posicionada pelo JWM: o app (ex.: Firefox restaurando a posição da sessão) não manda mais.
+            # Mexer na janela (arrastar, Super+setas, redimensionar, Super+Espaço) devolve o controle ao app.
+            if not c.ign:
+                log.info("ignorando pedido de posição/tamanho de '%s' (%s)", c.title or c.wm_class, values)
+            c.ign += 1
+            self._confirmar_geom(c)
             return
         if c.floating:
             x, y, w, h = c.geom
