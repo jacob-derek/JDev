@@ -52,6 +52,11 @@ try:  # a gatinha é opcional; sem os sprites a JBar continua funcionando normal
     import jcatsprite as jcat
 except ImportError:
     jcat = None
+try:  # painel central e estado do JToast; sem o jpopup.py a barra segue só sem o sino
+    import jpopup
+except Exception as _exc:  # inclui ImportError de dependências do jpopup
+    jpopup = None
+    print(f"JBar: painel indisponível ({_exc!r})", file=sys.stderr)
 BAR_BG = DESK_BG   # o "vazio" entre as pílulas tem a cor do fundo do JDesk: parece transparente
 HOVER = PILL_HOVER
 
@@ -516,7 +521,7 @@ def curto(texto, n):
 
 # Em tela pequena nem tudo cabe: o que está à direita some do menos para o mais importante.
 # Workspaces e relógio NUNCA somem. Ordem de importância (a 1ª é a última a sumir):
-PRIORIDADE_DIREITA = ("vol", "ram", "cpu", "kbd", "play")
+PRIORIDADE_DIREITA = ("notif", "vol", "ram", "cpu", "kbd", "play")
 
 
 def escolher_direita(larguras, livre, prioridade=PRIORIDADE_DIREITA):
@@ -597,6 +602,10 @@ class StatusBar(tk.Canvas):
         self._hover = None
         self._hits = []           # (x1, x2, nome, dado) da última renderização
         self._sig = None
+        self.toast = {}           # último estado do JToast (jtoast-state.json)
+        self._badge = (0, False, False)   # (não lidas, crítica, não perturbe): o que a pílula do sino mostra
+        self.painel = None        # PainelCentral aberto, se houver
+        self.job_toast = None
         self.gato = (jcat.Gato(skin=os.environ.get("JGATO_SKIN", "gatinha").strip().lower())
                      if (jcat and os.environ.get("JGATO", "1").strip() != "0") else None)
         self.escala_gato = max(2, round(BAR_FONT / 6))
@@ -630,13 +639,16 @@ class StatusBar(tk.Canvas):
 
     def start(self, metrics):
         self.metrics = metrics
+        if jpopup:
+            jpopup.aquecer()           # lê Wi-Fi/Bluetooth antes do primeiro clique no sino
         self.refresh()
         self.poll_estado()
+        self.poll_toast()
         if self.gato:
             self._tick_gato()
 
     def stop(self):
-        for attr in ("job", "job_estado", "job_gato"):
+        for attr in ("job", "job_estado", "job_gato", "job_toast"):
             job = getattr(self, attr)
             if job:
                 try:
@@ -683,6 +695,71 @@ class StatusBar(tk.Canvas):
         except tk.TclError:
             return
         self.job_estado = self.after(250, self.poll_estado)
+
+    # ── JToast: sino e painel central ──
+    def poll_toast(self):
+        """Lê o estado do JToast ~1x/s (o jpopup só relê o JSON quando o arquivo muda) e só redesenha se o
+        que a pílula mostra mudou. Sem JToast rodando o estado é vazio: sino apagado, sem erro."""
+        try:
+            if jpopup:
+                self.toast = jpopup.ler_estado_toast()
+            t = self.toast
+            badge = (int(t.get("unread") or 0), bool(t.get("critical")), bool(t.get("dnd")))
+            if badge != self._badge:
+                self._badge = badge
+                self._render()
+        except tk.TclError:
+            return
+        except (TypeError, ValueError):
+            self._badge = (0, False, False)
+        self.job_toast = self.after(1000, self.poll_toast)
+
+    def trocar_kbd(self):
+        """Alterna o layout do teclado (br <-> us); usado pelo botão do painel central."""
+        def _trocar():
+            novo = mudar_layout()
+            if self.metrics:
+                self.metrics.set_kbd(novo)
+        em_thread(_trocar)
+
+    def _alternar_painel(self):
+        if not jpopup:
+            return
+        if self.painel is not None:
+            try:
+                self.painel.fechar()
+            finally:
+                self.painel = None
+            return
+        try:
+            self.painel = jpopup.PainelCentral(self)
+        except Exception as exc:          # o painel nunca derruba a barra
+            self.painel = None
+            print(f"JBar: não abriu o painel: {exc!r}", file=sys.stderr)
+
+    def _sino(self, x, y1, y2, cor, cortado):
+        """Sininho de 9x9 'pixels' (mesma linguagem dos ícones da barra)."""
+        e = 2
+        forma = ("...XXX...", "..XXXXX..", "..XXXXX..", ".XXXXXXX.", ".XXXXXXX.", ".XXXXXXX.",
+                 "XXXXXXXXX", "........." , "...XXX...")
+        x0, y0 = x, (y1 + y2) / 2 - len(forma) * e / 2
+        for j, linha in enumerate(forma):
+            for i, ch in enumerate(linha):
+                if ch == "X":
+                    self.create_rectangle(x0 + i * e, y0 + j * e, x0 + (i + 1) * e, y0 + (j + 1) * e,
+                                          fill=cor, outline="")
+        if cortado:     # não perturbe: risco na diagonal
+            self.create_line(x0 - 2, y0 + len(forma) * e + 1, x0 + 9 * e + 2, y0 - 1, fill=cor, width=2)
+
+    def _seg_sino(self):
+        """(segmentos, fundo, cor do sino, cortado) da pílula do sino conforme o estado do JToast."""
+        n, critica, dnd = self._badge
+        folga = " " * max(3, math.ceil(22 / max(1, self.font.measure(" "))))
+        if critica and n:
+            return [(folga, DARK, False)] + [(str(min(n, 99)), DARK, True)], RED, DARK, dnd
+        if n:
+            return [(folga, ON_ACCENT, False)] + [(str(min(n, 99)), ON_ACCENT, True)], FOCUS, ON_ACCENT, dnd
+        return [(folga, DIM, False)], PILL_BG, DIM, dnd
 
     # ── desenho ──
     def _medir(self, segs, clock=False):
@@ -738,19 +815,15 @@ class StatusBar(tk.Canvas):
         else:
             vseg = [("VOL ", DIM, False), (f"{vol}%", CYAN, False)]
         right = [("vol", vseg)]
-        kbd = d.get("kbd")
-        if not compact and kbd:
-            kbd_seg = [("KB ", DIM, False), (kbd.upper(), YELLOW if kbd != "br" else CYAN, True)]
-            right.append(("kbd", kbd_seg))
-        for key, nome in (("ram", "RAM"), ("cpu", "CPU")):
-            v = d.get(key)
-            right.append((key, [(f"{nome} ", DIM, False),
-                                (f"{barra(v)} {pct_txt(v):>4}", level_color(v), False)]))
+        # RAM, CPU e teclado moraram aqui; agora vivem no painel central (a barra fica limpa)
         play = d.get("play")
         if play and W >= 1400:   # só com espaço de sobra: o relógio nunca é espremido
             texto_faixa, tocando = play
             right.insert(0, ("play", [(equalizador(time.monotonic()) if tocando else "‖ ", GREEN if tocando else DIM, False),
                                       (curto(texto_faixa, 26), FG, False)]))
+        sino_segs, sino_bg, sino_cor, sino_dnd = self._seg_sino()
+        if jpopup:
+            right.append(("notif", sino_segs))
         clock = ([] if compact else [(data + "  ", DIM, False)]) + [(hora, FG, True)]
         # Cabe tudo? Senão somem as métricas menos importantes (workspaces e relógio ficam sempre).
         wsw = self.n_ws * self.TAB_W + 8
@@ -764,7 +837,7 @@ class StatusBar(tk.Canvas):
         janelas = d.get("janelas")                 # None = sem python-xlib: volta ao título da janela ativa
         titulo = "" if (compact or janelas is not None) else (est.get("title") or "")
         sig = (W, self.n_ws, self.current, tuple(sorted(self.created)), self.modo, modo_wm, split, titulo, self._hover, d.get("kbd"), tuple(janelas) if janelas else (),
-               tuple(tuple(s) for _k, s in right), tuple(clock))
+               tuple(tuple(s) for _k, s in right), tuple(clock), sino_bg, sino_dnd, self.painel is not None)
         if not force and sig == self._sig:
             return
         self._sig = sig
@@ -810,6 +883,14 @@ class StatusBar(tk.Canvas):
             w = self._medir(segs) + 2 * self.PAD
             x -= w
             self._hits.append((x, x + w, key, None))
+            if key == "notif":
+                quente = self._hover == ("notif", None) and sino_bg == PILL_BG
+                aberto = self.painel is not None and sino_bg == PILL_BG
+                self._capsula(x, x + w, y1, y2, PILL_HOVER if (quente or aberto) else sino_bg)
+                self._texto(x + self.PAD, cy, segs)
+                self._sino(x + self.PAD, y1, y2, sino_cor if not aberto else FG, sino_dnd)
+                x -= GAP
+                continue
             self._capsula(x, x + w, y1, y2, PILL_HOVER if (key in ("vol", "play") and self._hover == (key, None)) else PILL_BG)
             self._texto(x + self.PAD, cy, segs)
             x -= GAP
@@ -818,7 +899,8 @@ class StatusBar(tk.Canvas):
         # ── centro: relógio ──
         cx = max(esquerda_fim, min((W - cw) // 2, direita_ini - GAP - cw))   # centrado; se apertar, desliza
         if cx >= esquerda_fim and cx + cw <= direita_ini - GAP:
-            self._capsula(cx, cx + cw, y1, y2, PILL_BG)
+            self._hits.append((cx, cx + cw, "clock", None))
+            self._capsula(cx, cx + cw, y1, y2, PILL_HOVER if self._hover == ("clock", None) else PILL_BG)
             self._texto(cx + self.PAD, cy, clock, clock=True)
             relogio_ini = cx
         else:
@@ -891,7 +973,7 @@ class StatusBar(tk.Canvas):
 
     def _on_motion(self, e):
         h = self._hit_em(e.x)
-        self._set_hover(h if h and h[0] in ("tab", "vol", "kbd", "play", "app") else None)
+        self._set_hover(h if h and h[0] in ("tab", "vol", "kbd", "play", "app", "notif", "clock") else None)
 
     def _on_click(self, e):
         box = self._gato_box
@@ -906,16 +988,12 @@ class StatusBar(tk.Canvas):
             self.on_select(h[1])
         elif h[0] == "vol":
             em_thread(toggle_mute)
-        elif h[0] == "kbd":
-            def _trocar():
-                novo = mudar_layout()
-                if self.metrics:
-                    self.metrics.set_kbd(novo)
-            em_thread(_trocar)
         elif h[0] == "play":
             em_thread(controlar_player, "play-pause")
         elif h[0] == "app":
             ativar_janela(h[1])
+        elif h[0] in ("notif", "clock"):
+            self._alternar_painel()
 
     COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
 

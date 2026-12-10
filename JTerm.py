@@ -117,6 +117,9 @@ ALT_MASK = 0x20000 if IS_WINDOWS else 0x8
 # Modos privados do pyte são guardados deslocados 5 bits à esquerda
 MODE_APP_CURSOR = 1 << 5        # DECCKM  (?1)
 MODE_BRACKETED_PASTE = 2004 << 5  # (?2004)
+MODE_MOUSE_BTN, MODE_MOUSE_DRAG, MODE_MOUSE_ANY = 1000 << 5, 1002 << 5, 1003 << 5   # (?1000/1002/1003)
+MODE_MOUSE_SGR = 1006 << 5                                                         # (?1006)
+MOUSE_MODES = {MODE_MOUSE_BTN, MODE_MOUSE_DRAG, MODE_MOUSE_ANY}
 
 ALT_SCREEN_RE = re.compile(r"\x1b\[\?(?:1049|1047|47)([hl])|\x1b\[([0-6]?) q")
 # sequência cortada no fim de um bloco de dados (ex.: "\x1b[?10" + "49h" no próximo)
@@ -505,8 +508,13 @@ class PtyPane(tk.Frame):
         self.text.bind("<ButtonRelease-1>", self.on_release)
         self.text.bind("<B1-Leave>", lambda e: "break")   # sem a rolagem automática nativa do Tk
         self.text.bind("<B1-Enter>", lambda e: "break")
-        self.text.bind("<Button-2>", lambda e: self.paste(primary=True))
+        self.text.bind("<Button-2>", self.on_middle)
         self.text.bind("<Button-3>", self.on_right_click)
+        self.text.bind("<ButtonRelease-2>", lambda e: self.mouse_release(e, 1))
+        self.text.bind("<ButtonRelease-3>", lambda e: self.mouse_release(e, 2))
+        self.text.bind("<B2-Motion>", lambda e: self.mouse_motion(e, 1))
+        self.text.bind("<B3-Motion>", lambda e: self.mouse_motion(e, 2))
+        self.text.bind("<Motion>", lambda e: self.mouse_motion(e, None))
         self.text.bind("<MouseWheel>", self.on_wheel)
         self.text.bind("<Button-4>", self.on_wheel)
         self.text.bind("<Button-5>", self.on_wheel)
@@ -1237,7 +1245,7 @@ class PtyPane(tk.Frame):
 
         # atalhos da janela
         if ctrl and shift and ks in ("C", "c"):
-            self.copy()
+            self.copy()      # sem seleção do terminal não faz nada (nunca vira ^C no app)
             return "break"
         if ctrl and shift and ks in ("V", "v"):
             return self.paste()
@@ -1308,6 +1316,9 @@ class PtyPane(tk.Frame):
 
         if e.state & 0x4:  # Ctrl + roda = zoom (por painel)
             self.zoom(d)
+        elif self.mouse_app(e):   # o programa quer o mouse: a roda vai pra ele
+            for _ in range(3):
+                self.mouse_send(64 if d > 0 else 65, e)
         elif self.alt_saved is not None:  # app de tela cheia: roda vira setas
             app = MODE_APP_CURSOR in self.screen.mode
             arrow = ("\x1bO" if app else "\x1b[") + ("A" if d > 0 else "B")
@@ -1318,7 +1329,66 @@ class PtyPane(tk.Frame):
                 self._extend_to_pointer()
         return "break"
 
+    # ── mouse para o programa (modos ?1000/?1002/?1003, protocolo SGR ?1006 ou clássico) ──
+    _mouse_down = None      # botão (0, 1, 2) pressionado e enviado ao programa
+    _mouse_cell = None
+
+    def mouse_app(self, e):
+        """O programa pediu eventos de mouse e o Shift não está forçando a seleção do terminal?"""
+        return not (e.state & 0x1) and not self.screen.mode.isdisjoint(MOUSE_MODES)
+
+    def mouse_send(self, botao, e, solto=False, mov=False):
+        linha, col = self._pos_from_event(e.x, e.y)
+        linha -= self._abs_base()
+        cb = botao + (32 if mov else 0) + (16 if e.state & 0x4 else 0) + (8 if e.state & ALT_MASK else 0)
+        if MODE_MOUSE_SGR in self.screen.mode:
+            self.send(f"\x1b[<{cb};{col + 1};{linha + 1}{'m' if solto else 'M'}")
+        elif col < 94 and linha < 94:
+            if solto:
+                cb = 3 + (cb & ~3)
+            self.send("\x1b[M" + chr(32 + cb) + chr(33 + col) + chr(33 + linha))
+        return linha, col
+
+    def mouse_press(self, e, botao):
+        self.text.focus_set()
+        self._mouse_down = botao
+        self._mouse_cell = self.mouse_send(botao, e)
+        return "break"
+
+    def mouse_release(self, e, botao):
+        if self._mouse_down == botao:
+            self._mouse_down = None
+            self.mouse_send(botao, e, solto=True)
+            return "break"
+
+    def mouse_motion(self, e, botao):
+        """Movimento: ?1002 só com botão apertado; ?1003 sempre."""
+        mode = self.screen.mode
+        if e.state & 0x1 or mode.isdisjoint(MOUSE_MODES):
+            return
+        if botao is None:
+            botao = self._mouse_down
+            if botao is None:
+                if MODE_MOUSE_ANY not in mode:
+                    return
+                botao = 3          # sem botão
+        elif MODE_MOUSE_DRAG not in mode and MODE_MOUSE_ANY not in mode:
+            return
+        linha, col = self._pos_from_event(e.x, e.y)
+        cel = (linha - self._abs_base(), col)
+        if cel != self._mouse_cell:
+            self._mouse_cell = cel
+            self.mouse_send(botao, e, mov=True)
+        return "break"
+
+    def on_middle(self, e):
+        if self.mouse_app(e):
+            return self.mouse_press(e, 1)
+        return self.paste(primary=True)
+
     def on_right_click(self, _e):
+        if self.mouse_app(_e):
+            return self.mouse_press(_e, 2)
         if self.has_selection():
             self.copy()
             return "break"
@@ -1470,6 +1540,8 @@ class PtyPane(tk.Frame):
 
     # mouse: botão 1
     def on_press(self, e):
+        if self.mouse_app(e):
+            return self.mouse_press(e, 0)
         self.text.focus_set()
         self._ptr = (e.x, e.y)
         pos = self._pos_from_event(e.x, e.y)
@@ -1492,6 +1564,11 @@ class PtyPane(tk.Frame):
         return self._press_snap(e, "line")
 
     def _press_snap(self, e, mode):
+        if self.mouse_app(e):
+            # O Tk dispara <Button-1> antes de <Double/Triple-Button-1>: o press
+            # ja foi enviado por on_press. Enviar de novo duplicaria o clique
+            # para o programa (ele detecta o duplo pelo intervalo entre presses).
+            return "break"
         self.text.focus_set()
         self._ptr = (e.x, e.y)
         pos = self._pos_from_event(e.x, e.y)
@@ -1504,6 +1581,8 @@ class PtyPane(tk.Frame):
         return "break"
 
     def on_drag(self, e):
+        if self._mouse_down == 0:
+            return self.mouse_motion(e, 0) or "break"
         if self.sel_drag:
             self._ptr = (e.x, e.y)
             self._extend_to_pointer()
@@ -1551,6 +1630,8 @@ class PtyPane(tk.Frame):
             self._scan_job = self.after(AUTOSCROLL_MS, self._autoscroll_tick)
 
     def on_release(self, _e):
+        if self._mouse_down == 0:
+            return self.mouse_release(_e, 0)
         if self.sel_drag:
             self.sel_drag = False
             if self._scan_job is not None:

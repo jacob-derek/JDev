@@ -42,11 +42,12 @@ class TestGerente(unittest.TestCase):
 
     def test_expiracao_por_urgencia(self):
         g = Gerente()
-        g.notificar("a", 0, "baixa", "", 0, -1, 0)      # 4 s
-        g.notificar("a", 0, "normal", "", 1, -1, 0)     # 6 s
+        g.notificar("a", 0, "baixa", "", 0, -1, 0)
+        g.notificar("a", 0, "normal", "", 1, -1, 0)
         g.notificar("a", 0, "critica", "", 2, -1, 0)    # nunca
-        self.assertEqual(g.expirar(4.1), [1])
-        self.assertEqual(g.expirar(6.1), [2])
+        self.assertEqual(g.expirar(JToast.ESPERA_BAIXA + 0.1), [1])
+        self.assertEqual(g.expirar(JToast.ESPERA_NORMAL - 0.1), [])
+        self.assertEqual(g.expirar(JToast.ESPERA_NORMAL + 0.1), [2])
         self.assertEqual(g.expirar(10_000), [])
         self.assertEqual(g.total(), 1)
 
@@ -76,6 +77,31 @@ class TestGerente(unittest.TestCase):
         self.assertFalse(g.fechar(nid))
         self.assertEqual(g.pegar_fechadas(), [(nid, JToast.MOTIVO_CLIQUE)])
         self.assertEqual(g.pegar_fechadas(), [])
+
+    def test_clique_dispara_acao_padrao_e_fecha(self):
+        g = Gerente()
+        nid = g.notificar("a", 0, "x", "", 1, -1, 0, acoes=(("responder", "Responder"),), padrao=True)
+        self.assertTrue(g.clicar(nid))
+        self.assertEqual(g.pegar_acionadas(), [(nid, "default")])
+        self.assertEqual(g.pegar_fechadas(), [(nid, JToast.MOTIVO_CLIQUE)])
+        self.assertFalse(g.clicar(nid))
+
+    def test_botao_de_acao_so_aceita_chave_conhecida(self):
+        g = Gerente()
+        nid = g.notificar("a", 0, "x", "", 1, -1, 0, acoes=(("responder", "Responder"),))
+        self.assertFalse(g.acionar(nid, "inventada"))
+        self.assertEqual(g.total(), 1)
+        self.assertTrue(g.acionar(nid, "responder"))
+        self.assertEqual(g.pegar_acionadas(), [(nid, "responder")])
+
+    def test_hover_segura_o_relogio(self):
+        g = Gerente()
+        nid = g.notificar("a", 0, "x", "", 1, 1000, 0)   # expira em t=1
+        g.segurar(nid, agora=0.5)
+        self.assertEqual(g.expirar(100), [])              # mouse em cima: nao expira
+        g.soltar(nid, agora=100)                          # devolve o tempo segurado
+        self.assertEqual(g.expirar(100.4), [])
+        self.assertEqual(g.expirar(100.6), [nid])
 
     def test_expirar_tambem_vira_sinal(self):
         g = Gerente()
@@ -162,7 +188,10 @@ class TestDespachar(unittest.TestCase):
         self.assertEqual((sig, vals[0], vals[3]), ("ssss", "JToast", "1.2"))
 
     def test_capacidades_e_introspeccao(self):
-        self.assertEqual(JToast.despachar(Gerente(), JToast.NOME_BUS, "GetCapabilities", ())[0], "as")
+        sig, (capacidades,) = JToast.despachar(Gerente(), JToast.NOME_BUS, "GetCapabilities", ())
+        self.assertEqual(sig, "as")
+        self.assertIn("actions", capacidades)
+        self.assertNotIn("persistence", capacidades)   # nada sobrevive ao reinicio
         sig, (xml,) = JToast.despachar(Gerente(), "org.freedesktop.DBus.Introspectable", "Introspect", ())
         self.assertEqual(sig, "s")
         self.assertIn("NotificationClosed", xml)
@@ -184,6 +213,160 @@ class TestEstado(unittest.TestCase):
 
     def test_nao_levanta_em_caminho_ruim(self):
         JToast.escrever_estado(1, "/proc/nao/existe/x.json")
+
+
+class TestHistorico(unittest.TestCase):
+    def test_guarda_e_limita(self):
+        g = Gerente(enxurrada=(10 ** 6, 1.0))
+        for i in range(JToast.HIST_MAX + 10):
+            g.notificar("a", 0, f"n{i}", "corpo", 1, -1, float(i), hora=1000.0 + i)
+        h = g.historico()
+        self.assertEqual(len(h), JToast.HIST_MAX)
+        self.assertEqual(h[0].resumo, f"n{JToast.HIST_MAX + 9}")     # o mais novo primeiro
+        self.assertEqual(h[0].hora, 1000.0 + JToast.HIST_MAX + 9)
+
+    def test_sobrevive_ao_cartao(self):
+        g = Gerente()
+        g.notificar("a", 0, "x", "", 1, 1000, 0)
+        g.expirar(5)
+        self.assertEqual(g.total(), 0)
+        self.assertEqual(len(g.historico()), 1)
+
+    def test_nao_lida_conta_e_clique_marca_lida(self):
+        g = Gerente()
+        a = g.notificar("a", 0, "x", "", 1, -1, 0)
+        g.notificar("a", 0, "y", "", 1, -1, 0)
+        self.assertEqual(g.nao_lidas(), 2)
+        g.fechar(a, JToast.MOTIVO_CLIQUE)
+        self.assertEqual(g.nao_lidas(), 1)
+
+    def test_substituir_atualiza_a_mesma_linha_e_volta_a_nao_lida(self):
+        g = Gerente()
+        nid = g.notificar("a", 0, "um", "", 1, -1, 0)
+        g.marcar_lidas()
+        g.notificar("a", nid, "dois", "", 1, -1, 1)
+        h = g.historico()
+        self.assertEqual((len(h), h[0].resumo, h[0].lida), (1, "dois", False))
+
+    def test_marcar_lidas_e_limpar(self):
+        g = Gerente()
+        g.notificar("a", 0, "x", "", 1, -1, 0)
+        r0 = g.rev()
+        g.marcar_lidas()
+        self.assertEqual(g.nao_lidas(), 0)
+        self.assertEqual(len(g.historico()), 1)
+        self.assertGreater(g.rev(), r0)
+        g.limpar_historico()
+        self.assertEqual((g.nao_lidas(), g.historico()), (0, []))
+
+    def test_critica_nao_lida(self):
+        g = Gerente()
+        g.notificar("a", 0, "x", "", 1, -1, 0)
+        self.assertFalse(g.tem_critica_nao_lida())
+        g.notificar("a", 0, "y", "", 2, -1, 0)
+        self.assertTrue(g.tem_critica_nao_lida())
+        g.marcar_lidas()
+        self.assertFalse(g.tem_critica_nao_lida())
+
+    def test_resumo_estado(self):
+        g = Gerente()
+        g.notificar("app", 0, "t" * 500, "c" * 500, 2, -1, 0, hora=5.0)
+        e = g.resumo_estado()
+        self.assertEqual((e["unread"], e["critical"], e["dnd"]), (1, True, False))
+        self.assertLessEqual(len(e["history"][0]["resumo"]), 100)
+        self.assertLessEqual(len(e["history"][0]["corpo"]), 140)
+        json.dumps(e)
+
+
+class TestNaoPerturbe(unittest.TestCase):
+    def test_suprime_cartao_mas_guarda_no_historico(self):
+        g = Gerente()
+        g.definir_nao_perturbe(True)
+        nid = g.notificar("a", 0, "x", "", 1, -1, 0)
+        self.assertEqual((g.total(), g.visiveis()), (0, []))
+        self.assertEqual((g.nao_lidas(), len(g.historico())), (1, 1))
+        self.assertEqual(g.pegar_fechadas(), [(nid, JToast.MOTIVO_EXPIROU)])   # o app é avisado
+
+    def test_critica_fura(self):
+        g = Gerente()
+        g.definir_nao_perturbe(True)
+        g.notificar("a", 0, "urgente", "", 2, -1, 0)
+        self.assertEqual(g.total(), 1)
+
+    def test_desligar_volta_ao_normal(self):
+        g = Gerente()
+        g.definir_nao_perturbe(True)
+        g.definir_nao_perturbe(False)
+        g.notificar("a", 0, "x", "", 1, -1, 0)
+        self.assertEqual(g.total(), 1)
+
+    def test_ids_continuam_unicos(self):
+        g = Gerente()
+        g.definir_nao_perturbe(True)
+        a = g.notificar("a", 0, "x", "", 1, -1, 0)
+        g.definir_nao_perturbe(False)
+        b = g.notificar("a", 0, "y", "", 1, -1, 0)
+        self.assertNotEqual(a, b)
+
+
+class TestComandos(unittest.TestCase):
+    def test_aplicar(self):
+        g = Gerente()
+        g.notificar("a", 0, "x", "", 1, -1, 0)
+        self.assertTrue(JToast.aplicar_comando(g, {"cmd": "dnd", "valor": True}))
+        self.assertTrue(g.nao_perturbe)
+        self.assertTrue(JToast.aplicar_comando(g, {"cmd": "lidas"}))
+        self.assertEqual(g.nao_lidas(), 0)
+        self.assertTrue(JToast.aplicar_comando(g, {"cmd": "limpar"}))
+        self.assertEqual(g.historico(), [])
+
+    def test_rejeita_lixo(self):
+        g = Gerente()
+        for ruim in (None, [], {"cmd": "explodir"}, {"cmd": "dnd"}, {"cmd": "dnd", "valor": "sim"}, {"cmd": 3}):
+            self.assertFalse(JToast.aplicar_comando(g, ruim))
+        self.assertFalse(g.nao_perturbe)
+
+    def _escrever(self, caminho, dados):
+        with open(caminho, "w", encoding="utf-8") as f:
+            json.dump(dados, f)
+        os.utime(caminho, ns=(0, self._t))
+        self._t += 1_000_000
+
+    def test_vigia_so_aceita_seq_novo_e_ignora_comando_velho(self):
+        self._t = 10 ** 9
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "cmd.json")
+            self._escrever(caminho, {"seq": 5, "cmd": "dnd", "valor": True})   # de antes de o JToast subir
+            g = Gerente()
+            vigia = JToast.VigiaComandos(g, caminho)
+            self.assertFalse(vigia.verificar())
+            self.assertFalse(g.nao_perturbe)
+            self._escrever(caminho, {"seq": 6, "cmd": "dnd", "valor": True})
+            self.assertTrue(vigia.verificar())
+            self.assertTrue(g.nao_perturbe)
+            self.assertFalse(vigia.verificar())                                # mesmo arquivo: nada
+            self._escrever(caminho, {"seq": 6, "cmd": "dnd", "valor": False})  # seq repetido: ignora
+            self.assertFalse(vigia.verificar())
+            self.assertTrue(g.nao_perturbe)
+
+    def test_vigia_sem_arquivo_ou_com_lixo(self):
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "cmd.json")
+            vigia = JToast.VigiaComandos(Gerente(), caminho)
+            self.assertFalse(vigia.verificar())
+            with open(caminho, "w") as f:
+                f.write("{lixo")
+            self.assertFalse(vigia.verificar())
+
+
+class TestEstadoExtra(unittest.TestCase):
+    def test_extra_vai_junto_e_pid_e_count_mandam(self):
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "e.json")
+            JToast.escrever_estado(2, caminho, {"unread": 4, "count": 99, "pid": 1})
+            with open(caminho, encoding="utf-8") as f:
+                dados = json.load(f)
+            self.assertEqual((dados["unread"], dados["count"], dados["pid"]), (4, 2, os.getpid()))
 
 
 if __name__ == "__main__":
