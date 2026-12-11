@@ -11,16 +11,36 @@ import shutil
 import subprocess
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-# estilo inline: o parser do JBrowser descarta <style> da pagina
-BODY = 'style="background-color:#282828;color:#ebdbb2;font-family:sans-serif;margin:0"'
-HEADER = 'style="background-color:#1d2021;padding:22px 32px"'
-MAIN = 'style="padding:20px 32px"'
-CARD = 'style="background-color:#3c3836;padding:16px 18px;margin-bottom:14px"'
-TITLE = 'style="color:#fb4934;margin:0"'
-LINK = 'style="color:#fabd2f;font-size:19px"'
-META = 'style="color:#a89984"'
-PLAY = 'style="color:#b8bb26"'
-STYLE = ""
+# Cores sincronizadas com o tema ativo do JDev (jtheme.py na raiz do repo).
+# Fora do JDev, cai no Gruvbox de sempre.
+def _tema():
+    import sys
+    from pathlib import Path
+    for pai in Path(__file__).resolve().parents:
+        if (pai / "jtheme.py").is_file():
+            if str(pai) not in sys.path:
+                sys.path.insert(0, str(pai))
+            try:
+                import jtheme
+                return jtheme.T
+            except Exception:
+                break
+    return dict(bg="#282828", bg_deep="#1d2021", bg_alt="#3c3836",
+                fg="#ebdbb2", red="#fb4934", yellow="#fabd2f",
+                secondary="#a89984", green="#b8bb26")
+
+def _estilos():
+    t = _tema()
+    return dict(
+        BODY=f'style="background-color:{t["bg"]};color:{t["fg"]};font-family:sans-serif;margin:0"',
+        HEADER=f'style="background-color:{t["bg_deep"]};padding:22px 32px"',
+        MAIN='style="padding:20px 32px"',
+        CARD=f'style="background-color:{t["bg_alt"]};padding:16px 18px;margin-bottom:14px"',
+        TITLE=f'style="color:{t["red"]};margin:0"',
+        LINK=f'style="color:{t["yellow"]};font-size:19px"',
+        META=f'style="color:{t["secondary"]}"',
+        PLAY=f'style="color:{t["green"]}"',
+    )
 
 
 def _ytdlp():
@@ -47,6 +67,8 @@ def _fmt_views(n):
 
 def search(query, limit=12):
     """Retorna (url_virtual, html) com os resultados da busca."""
+    BODY, HEADER, MAIN, CARD, TITLE, LINK, META, PLAY = (
+        _estilos()[k] for k in ("BODY", "HEADER", "MAIN", "CARD", "TITLE", "LINK", "META", "PLAY"))
     exe = _ytdlp()
     if not exe:
         return "yt:" + quote(query), f"<body {BODY}><main {MAIN}><h1 {TITLE}>Falta o yt-dlp</h1><p>Instala com: pip install -U yt-dlp</p></main></body>"
@@ -80,6 +102,8 @@ def search(query, limit=12):
 
 def watch_page(url):
     """Pagina pra um link do YouTube: botao pra tocar no mpv."""
+    BODY, HEADER, MAIN, CARD, TITLE, LINK, META, PLAY = (
+        _estilos()[k] for k in ("BODY", "HEADER", "MAIN", "CARD", "TITLE", "LINK", "META", "PLAY"))
     vid = video_id(url)
     if not vid:
         return None
