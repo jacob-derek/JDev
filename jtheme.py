@@ -145,6 +145,19 @@ THEMES: dict[str, dict] = {
         border_idle="#ead8d7", header_idle="#715e73", header_focus="#fff8f5",
         ansi_black="#514352", ansi_brightblack="#89758a", ansi_white="#715e73", ansi_brightwhite="#403343",
     ),
+    # Meme Plan 9 / acme: papel bege, tinta vermelha escura, tudo monocromatico.
+    "acme": dict(
+        label="Acme (meme)", light=True,
+        bg_deep="#e8dcc0", bg="#f3e9d2", bg_alt="#fbf3df", bg_hover="#ead9b8",
+        line="#c9a98a", line2="#a97c5f", select="#e3c39a",
+        fg="#5c1a14", fg_bright="#3d0f0b", fg_soft="#7a332a", dim="#9a6a5a", comment="#a07868", ln="#c4a58e",
+        secondary="#8a4a3a",
+        on_bright="#fbf3df", on_accent="#fbf3df", focus="#8b1e1e", border="#8b1e1e",
+        red="#a4161a", green="#5f6f3a", yellow="#9a6b14", orange="#b34a1e",
+        blue="#5a4a6a", cyan="#4a6a66", cyan2="#5f7f78", purple="#7a2e4a",
+        border_idle="#c9a98a", header_idle="#8a4a3a", header_focus="#fbf3df",
+        ansi_black="#3d0f0b", ansi_brightblack="#9a6a5a", ansi_white="#e8dcc0", ansi_brightwhite="#fbf3df",
+    ),
 }
 
 ALIASES = {
@@ -153,7 +166,7 @@ ALIASES = {
     "around-the-fur": "around_the_fur", "atf": "around_the_fur",
     "hipopot(o)": "hipopoto", "hipo": "hipopoto",
     "light": "dawn", "claro": "dawn", "rosepine-dawn": "dawn",
-    "fofinho": "doce", "doce-claro": "doce",
+    "fofinho": "doce", "doce-claro": "doce", "plan9": "acme", "papel": "acme",
 }
 ALIASES.update({"preto": "void", "black": "void", "void-black": "void"})
 PADRAO = "tokyonight"

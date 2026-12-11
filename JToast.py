@@ -56,6 +56,9 @@ MAX_VISIVEIS = 5            # cartões na tela ao mesmo tempo (os mais novos)
 MAX_GUARDADAS = 50          # teto de notificações vivas (as mais antigas expiram)
 ESPERA_NORMAL = 7.0         # segundos na tela (urgência normal)
 ESPERA_BAIXA = 4.0
+DEDUP_JANELA = 600.0        # s: a MESMA notificação (app+título+texto) dentro disso não vira outra
+AGRUPAR_JANELA = 12.0       # s: nos apps agrupados, a notificação nova toma o lugar do cartão anterior
+AGRUPAR_PADRAO = ("firefox", "librewolf", "chromium", "chrome", "brave", "vivaldi", "epiphany", "jbrowser")
 HIST_MAX = 30               # notificações guardadas no histórico do painel
 ESPERA_MAXIMA = 60.0        # nem um pedido explícito passa disso (0 = fica até clicar)
 LIMITE_RESUMO = 120
@@ -127,6 +130,7 @@ class Registro:
     urgencia: int
     hora: float             # relógio de parede (time.time), para mostrar HH:MM
     lida: bool = False
+    repeticoes: int = 1     # quantas vezes o app mandou exatamente isto (reload de página, reenvio)
 
 
 @dataclass
@@ -146,6 +150,18 @@ class Notificacao:
     padrao: bool = False    # o app aceita a ação padrão (clique no cartão)
 
 
+def _agrupar_do_ambiente():
+    """JTOAST_AGRUPAR: vazio = padrão (navegadores); '*' = todos os apps; 'nenhum' = desliga; ou 'app1,app2'."""
+    v = os.environ.get("JTOAST_AGRUPAR", "").strip().lower()
+    if not v:
+        return None
+    if v == "*":
+        return "*"
+    if v in ("0", "nenhum", "off"):
+        return ()
+    return tuple(p.strip() for p in v.split(",") if p.strip())
+
+
 class Gerente:
     """Guarda as notificações vivas. Seguro entre threads (D-Bus escreve, a interface lê)."""
 
@@ -163,6 +179,7 @@ class Gerente:
         self._ultimo_id: dict = {}
         self._hist: list = []          # Registro, o mais novo primeiro
         self.nao_perturbe = False
+        self.agrupar = _agrupar_do_ambiente()      # None = navegadores; "*" = todos; tupla = esses apps
         self._rev = 0                  # sobe a cada mudança que o painel precisa ver
 
     # ── entrada ──
@@ -189,8 +206,14 @@ class Gerente:
                 self._pausas.pop(n.id, None)
                 self._registrar(n.id, app, resumo, corpo, urgencia, hora)
                 return n.id
+            repetida = self._repetida(app, resumo, corpo, hora)
+            if repetida is not None:         # igual a uma que já está no histórico: só conta, sem cartão
+                return repetida
             if self._enxurrada(app, agora):
                 return self._ultimo_id.get(app, 0)
+            if self._agrupa(app):            # um cartão por vez neste app (o histórico guarda todas)
+                for velho in [o for o in self._itens.values() if o.app == app and agora - o.criada <= AGRUPAR_JANELA]:
+                    self._fechar(velho.id, MOTIVO_EXPIROU)
             nid = self._novo_id()
             self._registrar(nid, app, resumo, corpo, urgencia, hora)
             self._ultimo_id[app] = nid
@@ -234,6 +257,16 @@ class Gerente:
                 self._hist.clear()
                 self._rev += 1
 
+    def remover_historico(self, nid) -> bool:
+        """Tira UMA notificação do histórico. False se o id não está lá."""
+        with self._lock:
+            for i, reg in enumerate(self._hist):
+                if reg.id == nid:
+                    del self._hist[i]
+                    self._rev += 1
+                    return True
+        return False
+
     def definir_nao_perturbe(self, ligado: bool):
         with self._lock:
             if bool(ligado) != self.nao_perturbe:
@@ -252,7 +285,8 @@ class Gerente:
                 "critical": any(r.urgencia >= 2 and not r.lida for r in self._hist),
                 "dnd": self.nao_perturbe,
                 "history": [{"id": r.id, "app": r.app, "resumo": r.resumo[:100], "corpo": r.corpo[:140],
-                             "urgencia": r.urgencia, "hora": r.hora, "lida": r.lida} for r in self._hist],
+                             "urgencia": r.urgencia, "hora": r.hora, "lida": r.lida, "n": r.repeticoes}
+                            for r in self._hist],
             }
 
     def clicar(self, nid) -> bool:
@@ -336,6 +370,22 @@ class Gerente:
             return saida
 
     # ── internos ──
+    def _repetida(self, app, resumo, corpo, hora):
+        """Id da entrada do histórico idêntica e recente (ex.: o Instagram reenvia ao recarregar a página)."""
+        for reg in self._hist:
+            if reg.app == app and reg.resumo == resumo and reg.corpo == corpo and 0 <= hora - reg.hora <= DEDUP_JANELA:
+                reg.repeticoes += 1
+                self._rev += 1
+                return reg.id
+        return None
+
+    def _agrupa(self, app) -> bool:
+        grupo = self.agrupar if self.agrupar is not None else AGRUPAR_PADRAO
+        if grupo == "*":
+            return True
+        a = app.lower()
+        return any(g and g in a for g in grupo)
+
     def _registrar(self, nid, app, resumo, corpo, urgencia, hora):
         """Entra (ou atualiza, se o app substituiu) no histórico como não lida."""
         for r in self._hist:
@@ -699,6 +749,8 @@ def aplicar_comando(gerente: Gerente, dados) -> bool:
         gerente.limpar_historico()
     elif cmd == "lidas":
         gerente.marcar_lidas()
+    elif cmd == "remover" and isinstance(dados.get("valor"), int) and not isinstance(dados.get("valor"), bool):
+        gerente.remover_historico(dados["valor"])
     elif cmd == "dnd" and isinstance(dados.get("valor"), bool):
         gerente.definir_nao_perturbe(dados["valor"])
     else:

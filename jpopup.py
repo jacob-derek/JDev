@@ -658,6 +658,7 @@ class PainelCentral(PopupBase):
         self.mudo = bool(barra.dados.get("muted"))
         self.tema_nome = tema_gravado()
         self.hits, self.hover, self.pend = [], None, {}
+        self.removendo = {}      # id -> prazo: some do painel só depois de o comando ter sido gravado
         self._sig, self._arrastando, self._t_volume, self._t_local = None, False, 0.0, 0.0
         self._slider = None
         self._job = None
@@ -900,7 +901,10 @@ class PainelCentral(PopupBase):
         y += h + pad
 
         # notificações
-        hist = list(self.toast.get("history") or [])
+        agora_m = time.monotonic()
+        ids_vivos = {i.get("id") for i in (self.toast.get("history") or [])}
+        self.removendo = {i: t for i, t in self.removendo.items() if i in ids_vivos and t > agora_m}
+        hist = [i for i in (self.toast.get("history") or []) if i.get("id") not in self.removendo]
         espaco = self.winfo_screenheight() - self.barra.HEIGHT - S(40) - y - S(190) - S(36) - 2 * pad
         ih = S(64)
         n_cart = max(1, min(MAX_CARTOES, len(hist), espaco // (ih + S(6)))) if hist else 0
@@ -965,11 +969,22 @@ class PainelCentral(PopupBase):
         tx = x1 + S(22)
         largura = x2 - tx - S(12)
         nova = item.get("id") in self.novas and not item.get("lida")
-        cv.create_text(tx, y1 + S(10), text=self._elidir(str(item.get("app", "")).upper(), self.f["peq_b"], largura - S(70)),
+        cv.create_text(tx, y1 + S(10), text=self._elidir(str(item.get("app", "")).upper() + (f"  ×{item['n']}" if (item.get("n") or 1) > 1 else ""),
+                                           self.f["peq_b"], largura - S(90)),
                        font=f["peq_b"], fill=acento if urg >= 2 else DIM, anchor="w")
-        cv.create_text(x2 - S(12), y1 + S(10), text=hora_curta(item.get("hora")), font=f["peq"], fill=DIM, anchor="e")
+        cv.create_text(x2 - S(32), y1 + S(10), text=hora_curta(item.get("hora")), font=f["peq"], fill=DIM, anchor="e")
+        # × para tirar só esta notificação (o comando vai ao JToast; o card só some se ele aceitar)
+        xc, yc = x2 - S(16), y1 + S(10)
+        sobre = self.hover == ("remover", item.get("id"))
+        if sobre:
+            self._ret(xc - S(9), yc - S(9), xc + S(9), yc + S(9), LINE, r=S(9))
+        d = S(3)
+        cor_x = RED if sobre else DIM
+        cv.create_line(xc - d, yc - d, xc + d, yc + d, fill=cor_x, width=max(1, S(1.5)), capstyle="round")
+        cv.create_line(xc - d, yc + d, xc + d, yc - d, fill=cor_x, width=max(1, S(1.5)), capstyle="round")
+        self._hit(xc - S(10), yc - S(10), xc + S(10), yc + S(10), "remover", item.get("id"))
         if nova:
-            cv.create_oval(x2 - S(66), y1 + S(7), x2 - S(60), y1 + S(13), fill=FOCUS, outline="")
+            cv.create_oval(x2 - S(86), y1 + S(7), x2 - S(80), y1 + S(13), fill=FOCUS, outline="")
         cv.create_text(tx, y1 + S(28), text=self._elidir(item.get("resumo", ""), f["neg"], largura),
                        font=f["neg"], fill=FG, anchor="w")
         corpo = " ".join(str(item.get("corpo", "")).split())
@@ -1086,7 +1101,7 @@ class PainelCentral(PopupBase):
 
     def _ao_mover(self, e):
         h = self._hit_em(e.x, e.y)
-        self._definir_hover(("btn", h[1]) if h and h[0] == "btn" else h if h and h[0] in ("limpar", "mes") else None)
+        self._definir_hover(("btn", h[1]) if h and h[0] == "btn" else h if h and h[0] in ("limpar", "mes", "remover") else None)
 
     def _ao_clicar(self, e):
         try:
@@ -1105,6 +1120,10 @@ class PainelCentral(PopupBase):
             elif acao == "limpar":
                 if enviar_comando_toast("limpar"):
                     self.novas = set()
+            elif acao == "remover":
+                if dado is not None and enviar_comando_toast("remover", dado):
+                    self.removendo[dado] = time.monotonic() + 3.0   # volta sozinho se o JToast não confirmar
+                    self.hover = None
             elif acao == "vol":
                 self._arrastando = True
                 self._volume_para(e.x)
@@ -1168,7 +1187,7 @@ class PainelCentral(PopupBase):
                repr(RADIOS.snapshot()), self.tema_nome,
                round(self.barra.dados.get("ram") or 0), round(self.barra.dados.get("cpu") or 0),
                self.barra.dados.get("kbd"), self.volume, self.mudo, self.hover,
-               tuple(sorted(self.pend)), self.gato.quadro_i if self.gato else 0, tuple(sorted(
+               tuple(sorted(self.pend)), tuple(sorted(i for i in self.removendo if i is not None)), self.gato.quadro_i if self.gato else 0, tuple(sorted(
                    i for i in self.novas if i is not None)))
         if not force and sig == self._sig:
             return self._h

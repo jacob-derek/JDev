@@ -78,4 +78,9 @@ if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jdoodles.py" ] && python3 -c 'impo
     python3 "$HERE/jdoodles.py" >> "$LOG" 2>&1 &
 fi
 
+# Ponte Muzi -> JToast (MUZI=0 desliga)
+if [ "${MUZI:-1}" != "0" ] && [ -f "$HERE/tools/muzi/muzi-sobe.sh" ]; then
+    MUZI_PONTE_REDE=1 sh "$HERE/tools/muzi/muzi-sobe.sh" >> "$LOG" 2>&1 || true
+fi
+
 exec python3 "$HERE/JWM.py" "$@"

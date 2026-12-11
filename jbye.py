@@ -29,11 +29,40 @@ BLOCO = 40                       # lado dos blocos da dissolução, em px
 DISSOLVER_S = 0.9
 OPCOES = ["SAIR", "REINICIAR", "DESLIGAR", "CANCELAR"]
 ATALHOS = {"s": 0, "r": 1, "d": 2, "c": 3}
-CORES = {"bg": "#0f1220", "caixa": "#1b2036", "sel": "#b04a67", "texto": "#d8e0ff", "fraco": "#6c7399",
+# Cores-base (Tokyo Night) para quando nao ha jtheme.py ao lado. As cores da
+# interface (bg/caixa/sel/texto/fraco/estrela/zz) sao substituidas pelas do
+# tema atual em cores_do_tema(); as do desenho (bichinhos, lua, galho) ficam.
+CORES = {"bg": "#0f1220", "caixa": "#1b2036", "sel": "#b04a67", "sel_texto": "#fbe9ef",
+         "texto": "#d8e0ff", "fraco": "#6c7399",
          "estrela": "#cdd6f4", "lua": "#f6e8a8", "K": "#2b2b33", "W": "#fbf7ee", "Y": "#ffd23f",
          "O": "#ff8c2a", "R": "#e0443a", "B": "#4aa8d8", "P": "#15151a", "F": "#f08a24",
          "M": "#8a6a4a", "N": "#c9a77a", "Q": "#d9d2c0", "G": "#6fbf5a", "H": "#3f7d3a", "S": "#6e6e80",
-         "T": "#9a9aae", "madeira": "#a8723b", "madeira2": "#7d5128", "folha": "#3f9a4a", "zz": "#7fa9c9"}
+         "T": "#9a9aae", "p": "#f2a0b5", "madeira": "#a8723b", "madeira2": "#7d5128",
+         "folha": "#3f9a4a", "zz": "#7fa9c9",
+         # paleta da gatinha da JBar (jcatsprite.CORES_GATINHA), em minusculas
+         # para nao colidir com as letras da coruja e do sapo
+         "g": "#55555c", "k": "#c8894a", "m": "#8a5a36", "c": "#dcc6a2", "w": "#f4f0e6",
+         "f": "#2e2e34", "y": "#f0b020", "n": "#b06a6a", "d": "#2a2a2f"}
+
+
+def cores_do_tema(tema=None) -> dict:
+    """CORES com a interface pintada pelo jtheme atual (Mod+Shift+Q acompanha o tema).
+
+    Sem jtheme importavel, ou com cor invalida nele, vale a cor-base daquela chave.
+    """
+    cores = dict(CORES)
+    if tema is None:
+        try:
+            import jtheme as tema
+        except Exception:
+            return cores
+    mapa = {"bg": "DESK_BG", "caixa": "PILL_BG", "sel": "FOCUS", "sel_texto": "ON_ACCENT",
+            "texto": "FG", "fraco": "DIM", "estrela": "FG", "zz": "CYAN"}
+    for chave, atributo in mapa.items():
+        valor = getattr(tema, atributo, None)
+        if isinstance(valor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", valor):
+            cores[chave] = valor
+    return cores
 
 # Bichinhos dormindo no galho (16x15, letras = cores de CORES). Um é sorteado a cada despedida.
 CORUJA = [
@@ -48,13 +77,33 @@ SAPO = [
     ".GGGGWWWWWWGGGG.", ".GGGGWWWWWWGGGG.", "..GGGGWWWWGGGG..", "..GGGGGGGGGGGG..",
     ".HGGHGGGGGGHGGH.", "GGGGG......GGGGG", "GGG..........GGG",
 ]
+# Gato paozinho dormindo de frente: orelhas com rosa dentro, olhos fechados em
+# arco, focinho e bochechas rosas, patinhas claras na frente.
 GATO = [
-    "................", "................", "...........S.S..", "..........SSSSS.",
-    "..........SKSKS.", "..........SSPSS.", "....SSSSSSSSSSS.", "..SSSSSSSSSSSSS.",
-    ".SSSSSSSSSSSSSS.", "SSSSTTTSSSSSSSS.", "SSSTTTTTSSSSSS..", "SSSSSSSSSSSSSSSS",
-    ".SSSSSSSSSSSSSS.", "..SSSSSSSSSSSSSS", "...SSSSSSSSSS...",
+    "...S........S...", "..SSS......SSS..", ".SSSS......SSSS.", ".SpSS......SSpS.",
+    ".SSSSSSSSSSSSSS.", "..SSSSSSSSSSSS..", ".SSKSKSSSSKSKSS.", ".SSSKSSSSSSKSSS.",
+    "..pSSSSppSSSSp..", "...SSSKSSKSSS...", "..SSSSSSSSSSSS..", ".SSSSSSSSSSSSSS.",
+    "SSSSSTTSSTTSSSSS", "SSSSSTTTTTTSSSSS", ".SSSSSSSSSSSSSS.",
 ]
-BICHOS = {"coruja": CORUJA, "sapo": SAPO, "gato": GATO}
+def _gatinha():
+    """A gatinha da JBar dormindo, importada do jcatsprite: e a mesma, nao uma copia.
+
+    O sprite dela tem 16x12; ganha 3 linhas vazias no topo para alinhar com os
+    outros bichinhos (16x15) e perde o Z proprio (o zZ animado daqui ja faz isso).
+    As letras viram minusculas para usar a paleta dela sem colidir com coruja/sapo.
+    Sem o jcatsprite ao lado, vale o gato paozinho desenhado acima.
+    """
+    try:
+        import jcatsprite
+    except Exception:
+        return GATO
+    traducao = str.maketrans({"G": "g", "K": "k", "M": "m", "C": "c", "W": "w",
+                              "F": "f", "Y": "y", "N": "n", "P": "d", "Z": "."})
+    return ["." * 16] * 3 + [linha.translate(traducao) for linha in jcatsprite.GATINHA_DORME_A]
+
+
+GATINHA = _gatinha()
+BICHOS = {"coruja": CORUJA, "sapo": SAPO, "gatinha": GATINHA}
 LUA = ["...XXXX..", "..XXX....", ".XXX.....", ".XXX.....", ".XXX.....", ".XXX.....", "..XXX....", "...XXXX.."]
 
 FONTE = {   # 5x7
@@ -227,7 +276,7 @@ class Despedida:
         self.lay = layout(mx, my, mw, mh, self.e)
         cmap = scr.default_colormap
         self.px = {}
-        for nome, hexa in CORES.items():
+        for nome, hexa in cores_do_tema().items():
             r, g, b = (int(hexa[i:i + 2], 16) * 257 for i in (1, 3, 5))
             self.px[nome] = cmap.alloc_color(r, g, b).pixel
         self.win = self.root.create_window(
@@ -237,7 +286,7 @@ class Despedida:
         self.win.set_wm_name("jbye")
         self.gc = self.win.create_gc()
         self.indice = 0
-        self.bicho = random.choice(list(BICHOS.values()))
+        self.bicho_nome, self.bicho = random.choice(list(BICHOS.items()))
         self.titulo = saudacao(time.localtime().tm_hour)
         self.rodape = None           # texto que substitui os botões (ENCERRANDO...)
         rnd = random.Random(3)
@@ -316,7 +365,8 @@ class Despedida:
             return
         for i, (nome, x, y, w, h) in enumerate(self.lay["botoes"]):
             self._rects("sel" if i == self.indice else "caixa", [(x, y, w, h)])
-            self._rects("texto" if i == self.indice else "fraco", texto_rects(nome, x + 4 * e, y + 2 * e + e // 2, e))
+            self._rects("sel_texto" if i == self.indice else "fraco",
+                        texto_rects(nome, x + 4 * e, y + 2 * e + e // 2, e))
 
     def animar(self, t: float, tudo: bool = False):
         """Estrelas piscando e zZ do bichinho: só repinta o que mudou."""
@@ -332,9 +382,11 @@ class Despedida:
         k = int(t / 0.8) % 3
         if tudo or self._nivel.get("z") != k:
             self._nivel["z"] = k
-            self.win.clear_area(tx + 4 * e, ty - 7 * e, 6 * e, 6 * e)
+            # a cabeca da gatinha fica a direita do sprite; a dos outros, no meio
+            zx = 10 if self.bicho_nome == "gatinha" else 4
+            self.win.clear_area(tx + zx * e, ty - 7 * e, 6 * e, 6 * e)
             for dx, dy in ((0, 0), (1, 0), (1, -1), (2, -1)):
-                self._rects("zz", [(tx + (5 + dx) * e, ty - (2 + k - dy) * e, e, e)])
+                self._rects("zz", [(tx + (zx + 1 + dx) * e, ty - (2 + k - dy) * e, e, e)])
 
     # laço
     def esperar_acao(self):
