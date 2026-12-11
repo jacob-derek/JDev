@@ -9,6 +9,11 @@ from unittest import mock
 
 import jpopup as jp
 
+# Os testes do painel usam uma barra falsa (mock). Com o tkinter de verdade o Toplevel tenta subir a
+# árvore de widgets e entra em loop com o mock, então eles só rodam com um tkinter de mentira.
+TK_REAL = hasattr(jp.tk, "TkVersion")
+PULAR = unittest.skipIf(TK_REAL, "painel: precisa de tkinter falso (com o Tk real não há como usar barra mock)")
+
 
 class TestTextos(unittest.TestCase):
     def test_data_extenso(self):
@@ -62,13 +67,18 @@ class TestEstadoToast(unittest.TestCase):
         self._escrever({"pid": 1, "unread": 5})
         self.assertEqual(jp.ler_estado_toast(self.est, vivo=lambda p: True)["unread"], 5)
 
+    @staticmethod
+    def _ler(caminho):
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f)
+
     def test_enviar_comando(self):
         self.assertTrue(jp.enviar_comando_toast("dnd", True, self.cmd))
-        c = json.load(open(self.cmd))
+        c = self._ler(self.cmd)
         self.assertEqual((c["cmd"], c["valor"]), ("dnd", True))
         a = c["seq"]
         jp.enviar_comando_toast("limpar", caminho=self.cmd)
-        c = json.load(open(self.cmd))
+        c = self._ler(self.cmd)
         self.assertGreater(c["seq"], a)
         self.assertNotIn("valor", c)
 
@@ -153,6 +163,7 @@ class TestRadios(unittest.TestCase):
             th.assert_not_called()
 
 
+@PULAR
 class TestPainelFumaca(unittest.TestCase):
     """Com o tkinter de verdade só roda se houver display; aqui só confere que desenhar não levanta exceção."""
 
@@ -200,3 +211,37 @@ class TestMedidores(unittest.TestCase):
         self.assertEqual(jp.cor_nivel(10), jp.GREEN)
         self.assertEqual(jp.cor_nivel(70), jp.YELLOW)
         self.assertEqual(jp.cor_nivel(90), jp.RED)
+
+
+@PULAR
+class TestRemoverUma(unittest.TestCase):
+    def test_x_envia_comando_e_esconde_so_o_card(self):
+        hist = [{"id": i, "app": "A", "resumo": f"n{i}", "corpo": "", "urgencia": 1, "hora": time.time(), "lida": True}
+                for i in (7, 8)]
+        toast = {"pid": 1, "unread": 0, "critical": False, "dnd": False, "history": hist}
+        b = mock.MagicMock()
+        b.winfo_width.return_value, b.HEIGHT, b.dados = 1900, 44, {}
+        b.font.actual.return_value = "mono"
+        with mock.patch.object(jp, "ler_estado_toast", return_value=toast), \
+                mock.patch.object(jp, "enviar_comando_toast", return_value=True) as env, \
+                mock.patch.object(jp.RADIOS, "atualizar_async"):
+            p = jp.PainelCentral(b)
+            xs = [h for h in p.hits if h[4] == "remover"]
+            self.assertEqual({h[5] for h in xs}, {7, 8})
+            h = next(h for h in xs if h[5] == 7)
+            p._ao_clicar(mock.Mock(x=(h[0] + h[2]) / 2, y=(h[1] + h[3]) / 2))
+            env.assert_called_with("remover", 7)
+            self.assertEqual({h[5] for h in p.hits if h[4] == "remover"}, {8})
+
+    def test_falha_ao_gravar_nao_finge(self):
+        hist = [{"id": 7, "app": "A", "resumo": "n", "corpo": "", "urgencia": 1, "hora": time.time(), "lida": True}]
+        b = mock.MagicMock()
+        b.winfo_width.return_value, b.HEIGHT, b.dados = 1900, 44, {}
+        b.font.actual.return_value = "mono"
+        with mock.patch.object(jp, "ler_estado_toast", return_value={"pid": 1, "history": hist}), \
+                mock.patch.object(jp, "enviar_comando_toast", return_value=False), \
+                mock.patch.object(jp.RADIOS, "atualizar_async"):
+            p = jp.PainelCentral(b)
+            h = next(h for h in p.hits if h[4] == "remover")
+            p._ao_clicar(mock.Mock(x=(h[0] + h[2]) / 2, y=(h[1] + h[3]) / 2))
+            self.assertTrue(any(h[4] == "remover" for h in p.hits))

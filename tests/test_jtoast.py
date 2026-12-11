@@ -27,7 +27,7 @@ class TestLimparTexto(unittest.TestCase):
 class TestGerente(unittest.TestCase):
     def test_ids_crescem_e_comecam_em_1(self):
         g = Gerente()
-        self.assertEqual([g.notificar("a", 0, "x", "", 1, -1, 0) for _ in range(3)], [1, 2, 3])
+        self.assertEqual([g.notificar("a", 0, f"x{i}", "", 1, -1, 0) for i in range(3)], [1, 2, 3])
 
     def test_substituir_mantem_id_e_sobe_versao(self):
         g = Gerente()
@@ -111,11 +111,11 @@ class TestGerente(unittest.TestCase):
 
     def test_enxurrada_descarta_o_excesso(self):
         g = Gerente(enxurrada=(5, 2.0))
-        ids = [g.notificar("spam", 0, "x", "", 1, -1, 0.0) for _ in range(50)]
+        ids = [g.notificar("spam", 0, f"x{i}", "", 1, -1, 0.0) for i in range(50)]
         self.assertEqual(g.total(), 5)
         self.assertEqual(ids[-1], ids[4])                 # devolve um id válido, sem criar outro
         self.assertEqual(g.notificar("outro", 0, "x", "", 1, -1, 0.0), 6)   # outro app não é afetado
-        self.assertEqual(g.notificar("spam", 0, "x", "", 1, -1, 3.0), 7)    # passada a janela, volta
+        self.assertEqual(g.notificar("spam", 0, "novo", "", 1, -1, 3.0), 7)    # passada a janela, volta
 
     def test_teto_de_guardadas(self):
         g = Gerente(max_guardadas=10, enxurrada=(10 ** 6, 1.0))
@@ -320,6 +320,19 @@ class TestComandos(unittest.TestCase):
         self.assertTrue(JToast.aplicar_comando(g, {"cmd": "limpar"}))
         self.assertEqual(g.historico(), [])
 
+    def test_remover_uma(self):
+        g = Gerente()
+        a = g.notificar("a", 0, "um", "", 1, -1, 0)
+        b = g.notificar("a", 0, "dois", "", 1, -1, 0)
+        self.assertTrue(JToast.aplicar_comando(g, {"cmd": "remover", "valor": a}))
+        self.assertEqual([h.id for h in g.historico()], [b])
+        self.assertFalse(g.remover_historico(a))          # já saiu: não explode
+        self.assertTrue(JToast.aplicar_comando(g, {"cmd": "remover", "valor": 9999}))   # id inexistente é inofensivo
+        self.assertEqual(len(g.historico()), 1)
+        self.assertFalse(JToast.aplicar_comando(g, {"cmd": "remover", "valor": "1"}))
+        self.assertFalse(JToast.aplicar_comando(g, {"cmd": "remover", "valor": True}))
+        self.assertFalse(JToast.aplicar_comando(g, {"cmd": "remover"}))
+
     def test_rejeita_lixo(self):
         g = Gerente()
         for ruim in (None, [], {"cmd": "explodir"}, {"cmd": "dnd"}, {"cmd": "dnd", "valor": "sim"}, {"cmd": 3}):
@@ -367,6 +380,63 @@ class TestEstadoExtra(unittest.TestCase):
             with open(caminho, encoding="utf-8") as f:
                 dados = json.load(f)
             self.assertEqual((dados["unread"], dados["count"], dados["pid"]), (4, 2, os.getpid()))
+
+
+
+
+class TestRepetidasEAgrupar(unittest.TestCase):
+    def test_reload_do_instagram_nao_duplica(self):
+        g = Gerente()
+        a = g.notificar("Firefox", 0, "Instagram", "3 novas mensagens", 1, -1, 0.0, hora=1000.0)
+        b = g.notificar("Firefox", 0, "Instagram", "3 novas mensagens", 1, -1, 50.0, hora=1050.0)
+        self.assertEqual(a, b)
+        self.assertEqual(len(g.historico()), 1)
+        self.assertEqual(len(g.ativas()) if hasattr(g, "ativas") else len(g._itens), 1)
+        self.assertEqual(g.resumo_estado()["history"][0]["n"], 2)
+
+    def test_repetida_lida_continua_lida(self):
+        g = Gerente()
+        g.notificar("Firefox", 0, "x", "y", 1, -1, 0.0, hora=1000.0)
+        g.marcar_lidas()
+        g.notificar("Firefox", 0, "x", "y", 1, -1, 5.0, hora=1005.0)
+        self.assertEqual(g.nao_lidas(), 0)
+
+    def test_depois_da_janela_vira_nova(self):
+        g = Gerente()
+        g.notificar("Firefox", 0, "x", "y", 1, -1, 0.0, hora=1000.0)
+        g.notificar("Firefox", 0, "x", "y", 1, -1, 700.0, hora=1000.0 + JToast.DEDUP_JANELA + 1)
+        self.assertEqual(len(g.historico()), 2)
+
+    def test_texto_diferente_nao_e_repetida(self):
+        g = Gerente()
+        g.notificar("Firefox", 0, "Ana", "oi", 1, -1, 0.0, hora=1000.0)
+        g.notificar("Firefox", 0, "Ana", "tudo bem?", 1, -1, 1.0, hora=1001.0)
+        self.assertEqual(len(g.historico()), 2)
+
+    def test_navegador_um_cartao_por_vez_mas_historico_guarda_tudo(self):
+        g = Gerente()
+        g.notificar("Firefox", 0, "Instagram", "novas mensagens", 1, -1, 0.0, hora=1000.0)
+        b = g.notificar("Firefox", 0, "Fulano", "oi!", 1, -1, 1.0, hora=1001.0)
+        self.assertEqual(list(g._itens), [b])
+        self.assertEqual(len(g.historico()), 2)
+
+    def test_outro_app_empilha_normal(self):
+        g = Gerente()
+        g.notificar("Telegram", 0, "A", "1", 1, -1, 0.0, hora=1000.0)
+        g.notificar("Telegram", 0, "B", "2", 1, -1, 1.0, hora=1001.0)
+        self.assertEqual(len(g._itens), 2)
+
+    def test_agrupar_configuravel(self):
+        g = Gerente()
+        g.agrupar = ()
+        g.notificar("Firefox", 0, "A", "1", 1, -1, 0.0, hora=1000.0)
+        g.notificar("Firefox", 0, "B", "2", 1, -1, 1.0, hora=1001.0)
+        self.assertEqual(len(g._itens), 2)
+        g2 = Gerente()
+        g2.agrupar = "*"
+        g2.notificar("Telegram", 0, "A", "1", 1, -1, 0.0, hora=1000.0)
+        g2.notificar("Telegram", 0, "B", "2", 1, -1, 1.0, hora=1001.0)
+        self.assertEqual(len(g2._itens), 1)
 
 
 if __name__ == "__main__":

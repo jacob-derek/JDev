@@ -23,6 +23,27 @@ class T(unittest.TestCase):
         self.assertEqual(sum(len(p) for p in f), len(bl))
         self.assertLessEqual(len(f), 28)
 
+    def test_sprites_inteiros_e_com_cor(self):
+        for nome, sprite in b.BICHOS.items():
+            self.assertEqual(len(sprite), 15, nome)
+            for linha in sprite:
+                self.assertEqual(len(linha), 16, (nome, linha))
+                for ch in linha:
+                    if ch != ".":
+                        self.assertIn(ch, b.CORES, (nome, ch))
+
+    def test_gatinha_e_a_da_jbar(self):
+        import jcatsprite
+        traducao = str.maketrans({"G": "g", "K": "k", "M": "m", "C": "c", "W": "w",
+                                  "F": "f", "Y": "y", "N": "n", "P": "d", "Z": "."})
+        esperado = ["." * 16] * 3 + [linha.translate(traducao)
+                                     for linha in jcatsprite.GATINHA_DORME_A]
+        self.assertEqual(b.BICHOS["gatinha"], esperado)
+        usadas = {ch for linha in jcatsprite.GATINHA_DORME_A for ch in linha} - {".", "Z"}
+        for letra in usadas:
+            chave = letra.translate(traducao)
+            self.assertEqual(b.CORES[chave], jcatsprite.CORES_GATINHA[letra], letra)
+
     def test_fonte_completa(self):
         for txt in ("BOA NOITE", "ATE LOGO", "SAIR", "REINICIAR", "DESLIGAR", "CANCELAR", "ENCERRANDO...",
                     "REINICIANDO...", "DESLIGANDO...", "NAO FOI POSSIVEL"):
@@ -66,6 +87,28 @@ class T(unittest.TestCase):
     def test_teste_nao_executa(self):
         self.assertTrue(b.executar("SAIR", True))
         self.assertTrue(b.executar("REINICIAR", True))
+
+    def test_cores_acompanham_o_jtheme(self):
+        from types import SimpleNamespace
+        tema = SimpleNamespace(DESK_BG="#101010", PILL_BG="#202020", FOCUS="#ff0000",
+                               ON_ACCENT="#ffffff", FG="#eeeeee", DIM="#888888", CYAN="#00ffff")
+        cores = b.cores_do_tema(tema)
+        self.assertEqual(cores["bg"], "#101010")
+        self.assertEqual(cores["caixa"], "#202020")
+        self.assertEqual(cores["sel"], "#ff0000")
+        self.assertEqual(cores["sel_texto"], "#ffffff")
+        self.assertEqual(cores["texto"], "#eeeeee")
+        self.assertEqual(cores["fraco"], "#888888")
+        self.assertEqual(cores["zz"], "#00ffff")
+        # o desenho nao e tema: bichinhos e lua mantem as cores proprias
+        self.assertEqual(cores["lua"], b.CORES["lua"])
+        self.assertEqual(cores["M"], b.CORES["M"])
+
+    def test_cores_com_tema_quebrado_usa_a_base(self):
+        from types import SimpleNamespace
+        cores = b.cores_do_tema(SimpleNamespace(DESK_BG="vermelho", FOCUS=None))
+        self.assertEqual(cores["bg"], b.CORES["bg"])
+        self.assertEqual(cores["sel"], b.CORES["sel"])
 
     def test_saudacao(self):
         self.assertEqual(b.saudacao(22), "BOA NOITE")

@@ -56,9 +56,9 @@ class TestDados(unittest.TestCase):
             self.assertGreaterEqual(contraste(t["on_accent"], t["focus"]), 3.5, nome)
             self.assertGreaterEqual(contraste(t["on_bright"], t["green"]), 3.5, nome)
 
-    def test_apenas_o_dawn_e_claro(self):
+    def test_temas_claros(self):
         claros = [n for n, t in jtheme.THEMES.items() if t["light"]]
-        self.assertEqual(claros, ["dawn", "doce"])
+        self.assertEqual(claros, ["dawn", "doce", "acme"])
 
 
 class TestEscolha(unittest.TestCase):
