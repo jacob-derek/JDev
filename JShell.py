@@ -15,6 +15,7 @@ import threading
 import time
 import unicodedata
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from html import escape as esc
 from itertools import islice
@@ -44,7 +45,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.shortcuts import CompleteStyle
-from prompt_toolkit.styles import Style
+from prompt_toolkit.styles import Style, merge_styles
 
 try:
     import jtheme  # paleta compartilhada do JDev (opcional: sem ele vale o Tokyo Night embutido)
@@ -1385,6 +1386,152 @@ def cmd_jfiles(args):
     return abrir_jfiles()
 
 
+# ── Ferramentas (tools/) ─────────────────────────────────────────────────────
+# Registro único: adicionar uma ferramenta = uma linha aqui. Os comandos do JShell, o `tools` e o
+# help saem daqui. Terminal: roda em primeiro plano (Ctrl+C interrompe só a ferramenta).
+# Gráfica: abre desanexada e devolve o prompt na hora.
+
+@dataclass
+class Ferramenta:
+    nome: str
+    caminhos: tuple                  # relativos a BASE_DIR; o primeiro que existir vale (caixa não importa)
+    desc: str
+    tipo: str = "auto"               # "terminal" | "grafico" | "auto" (gráfica se o script importa tkinter)
+    aliases: tuple = ()
+    texto: tuple = ("-h", "--help", "--version")   # com estes argumentos, mesmo a gráfica roda no terminal
+
+    def resolver(self):
+        for rel in self.caminhos:
+            achado = _achar_sem_caixa(BASE_DIR, rel)
+            if achado:
+                return achado
+        return None
+
+    def tipo_efetivo(self, script, args):
+        if any(a in self.texto for a in args):
+            return "terminal"
+        if self.tipo != "auto":
+            return self.tipo
+        return _detectar_tipo(script)
+
+
+FERRAMENTAS = [
+    Ferramenta("jcava", ("tools/JCava.py",), "Visualizador de áudio no terminal", "terminal"),
+    Ferramenta("jplayer", ("tools/JPlayer.py",), "Player de música"),
+    Ferramenta("jclass", ("tools/JClass/JClass.py", "JClass/JClass.py"), "JClass"),
+    Ferramenta("jscreens", ("tools/JScreens.py",), "Organiza os monitores (--show, --apply, --save no terminal)",
+               "grafico", texto=("-h", "--help", "--show", "--apply", "--save")),
+    Ferramenta("jwrite", ("tools/JWrite.py",), "JWrite: escrita"),
+    Ferramenta("jslides", ("tools/JSlides.py",), "JSlides: apresentações"),
+    Ferramenta("jgrab", ("tools/JGrab.py",), "Captura de tela"),
+    Ferramenta("jbrowser", ("tools/jbrowser/jbrowser.py",), "Navegador do JDev", "grafico"),
+    Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
+]
+ESPERA_FERRAMENTA = 0.25     # segundos: se a gráfica morrer logo ao abrir, o erro aparece no prompt
+RE_TK = re.compile(r"^\s*(?:import tkinter|from tkinter)", re.M)
+
+
+def _achar_sem_caixa(base, rel):
+    """Arquivo `rel` dentro de `base`, ignorando maiúsculas/minúsculas (JGrab.py x jgrab.py). None se não existe."""
+    atual = Path(base)
+    for parte in Path(rel).parts:
+        direto = atual / parte
+        if direto.exists():
+            atual = direto
+            continue
+        try:
+            atual = next(p for p in atual.iterdir() if p.name.lower() == parte.lower())
+        except (StopIteration, OSError):
+            return None
+    return atual if atual.is_file() else None
+
+
+def _detectar_tipo(script):
+    try:
+        with open(script, "r", encoding="utf-8", errors="replace") as f:
+            return "grafico" if RE_TK.search(f.read(65536)) else "terminal"
+    except OSError:
+        return "terminal"
+
+
+def _log_ferramenta(nome):
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jdev"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base / f"{nome}.log"
+    except OSError:
+        return None
+
+
+def rodar_ferramenta(f, args):
+    script = f.resolver()
+    if script is None:
+        return erro(f"<command>{esc(f.nome)}</command> não encontrado: "
+                    f"{fmt(BASE_DIR / f.caminhos[0])}")
+    cmd = [sys.executable, str(script), *args]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(
+        [str(BASE_DIR)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))}
+    sys.stdout.flush()
+    if f.tipo_efetivo(script, args) == "terminal":
+        try:
+            return subprocess.run(cmd, env=env).returncode
+        except KeyboardInterrupt:
+            imprimir(f"\n<secondary>{esc(f.nome)} interrompido.</secondary>")
+            return 130
+        except OSError as e:
+            return erro(esc(str(e)))
+    log = _log_ferramenta(f.nome)
+    try:
+        saida = open(log, "ab") if log else subprocess.DEVNULL
+    except OSError:
+        log, saida = None, subprocess.DEVNULL
+    try:
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=saida, stderr=saida,
+                                start_new_session=True)
+    except OSError as e:
+        return erro(esc(str(e)))
+    finally:
+        if saida is not subprocess.DEVNULL:
+            saida.close()
+    threading.Thread(target=proc.wait, daemon=True).start()   # sem processo zumbi
+    time.sleep(ESPERA_FERRAMENTA)
+    codigo = proc.poll()
+    if codigo not in (None, 0):
+        cauda = ""
+        try:
+            cauda = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:]) if log else ""
+        except OSError:
+            pass
+        return erro(f"<command>{esc(f.nome)}</command> fechou com erro (código {codigo})."
+                    + (f"\n<secondary>{esc(cauda)}</secondary>" if cauda else ""))
+    imprimir(f"<secondary>Aberto:</secondary> <command>{esc(f.nome)}</command>")
+    return 0
+
+
+def _registrar_ferramenta(f):
+    def comando_ferramenta(args):
+        return rodar_ferramenta(f, args)
+    comando(f.nome, "[argumentos]", f.desc, "Ferramentas", aliases=f.aliases)(comando_ferramenta)
+
+
+for _f in FERRAMENTAS:
+    _registrar_ferramenta(_f)
+
+
+@comando("tools", "", "Lista as ferramentas do JDev", "Ferramentas", aliases=("ferramentas",))
+def cmd_tools(args):
+    largura = max(len(f.nome) for f in FERRAMENTAS)
+    for f in FERRAMENTAS:
+        script = f.resolver()
+        if script is None:
+            marca, estilo = "não encontrado", "error"
+        else:
+            marca, estilo = ("janela" if f.tipo_efetivo(script, []) == "grafico" else "terminal"), "secondary"
+        imprimir(f"  <command>{esc(f.nome)}</command>{' ' * (largura - len(f.nome) + 2)}"
+                 f"<secondary>{esc(f.desc)}</secondary>  <{estilo}>[{marca}]</{estilo}>")
+    return 0
+
+
 @comando("clear", "", "Limpa a tela", "JShell", aliases=("cls",))
 def cmd_clear(args):
     limpar_tela()
@@ -1454,7 +1601,7 @@ def cmd_help(args):
 
     largura = max(len(n) + 1 + len(u) for _, n, u, _ in AJUDA)
     linhas, grupo_atual = [], None
-    for grupo, n, u, d in AJUDA:
+    for grupo, n, u, d in sorted(AJUDA, key=lambda a: list(dict.fromkeys(g for g, *_ in AJUDA)).index(a[0])):
         if grupo != grupo_atual:
             linhas.append(f"{'' if grupo_atual is None else chr(10)}<secondary>{grupo}:</secondary>")
             grupo_atual = grupo
@@ -1746,7 +1893,8 @@ MOTOR = None  # jbash.Motor quando o bash está disponível
 # JShell é sempre o padrão (alias ls=eza do bashrc não rouba). `\\ls` ou `command ls`
 # forçam o do sistema; `jls` é sempre o bonito.
 NATIVOS_BONITOS = {"ls", "jls", "tree", "du", "df", "help", "clear", "cls", "exit", "quit", "sair",
-                   "history", "jcode", "jfiles", "open", "rank", "hud", "tema", "theme"}
+                   "history", "jcode", "jfiles", "open", "rank", "hud", "tema", "theme", "tools", "ferramentas"}
+NATIVOS_BONITOS |= {n for f in FERRAMENTAS for n in (f.nome, *f.aliases)}   # as ferramentas vêm antes do bash
 RE_META = re.compile(r"[|&;<>(){}$`\\!#\n]")
 RESERVADAS = {"if", "for", "while", "until", "case", "select", "function", "{", "[[", "time", "coproc", "!"}
 RE_PLANA = re.compile(r"[\w@%+=:,./~ -]+")
@@ -2494,16 +2642,34 @@ def iniciar_motor():
     return motor
 
 
+def estilo_menu():
+    """Cores da janelinha de completion (cada tema do jtheme muda o menu junto)."""
+    t = getattr(jtheme, "T", None) or {}
+    bg, bg2, fg = t.get("bg_alt", "#1f2335"), t.get("bg_hover", "#2a2f45"), t.get("fg", "#a9b1d6")
+    foco, sobre = t.get("focus", "#b04a67"), t.get("on_accent", "#fbe9ef")
+    return Style.from_dict({
+        "completion-menu": f"bg:{bg} {fg}",
+        "completion-menu.completion": f"bg:{bg} {fg}",
+        "completion-menu.completion.current": f"bg:{foco} {sobre} bold",
+        "scrollbar.background": f"bg:{bg2}",
+        "scrollbar.button": f"bg:{foco}",
+    })
+
+
+def estilo_atual():
+    return merge_styles([estilo_jshell, estilo_menu()])
+
+
 def ler_comando(sessao):
     """Lê um comando (várias linhas se a sintaxe pedir: if/for/aspas abertas/here-doc/\\)."""
-    texto = sessao.prompt(montar_prompt, rprompt=montar_rprompt, style=estilo_jshell)
+    texto = sessao.prompt(montar_prompt, rprompt=montar_rprompt, style=estilo_atual())
     if MOTOR is None:
         return texto
     primeira = texto.split(None, 1)[0] if texto.split() else ""
     while texto.strip() and (not RE_PLANA.fullmatch(texto) or primeira in RESERVADAS or texto.endswith("\\")):
         estado, msg = MOTOR.checar(texto)
         if estado == "incompleto":
-            texto += "\n" + sessao.prompt(montar_continuacao, style=estilo_jshell, lexer=JLexer(),
+            texto += "\n" + sessao.prompt(montar_continuacao, style=estilo_atual(), lexer=JLexer(),
                                           rprompt=None, enable_history_search=False)
             continue
         if estado == "erro":
@@ -2537,7 +2703,10 @@ def main():
         history=historico,
         auto_suggest=AutoSuggestFromHistory(),
         lexer=JLexer(),
-        complete_style=CompleteStyle.READLINE_LIKE,
+        # Tab abre a janelinha com as opções e Tab/Shift+Tab alternam entre elas (JSHELL_MENU=0 volta ao
+        # estilo do bash: completa a parte comum e lista as opções no terminal)
+        complete_style=(CompleteStyle.READLINE_LIKE if os.environ.get("JSHELL_MENU", "1").strip() == "0"
+                        else CompleteStyle.COLUMN),
         complete_while_typing=False,
         complete_in_thread=True,
         enable_history_search=True,
