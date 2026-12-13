@@ -1426,6 +1426,8 @@ FERRAMENTAS = [
     Ferramenta("jgrab", ("tools/JGrab.py",), "Captura de tela"),
     Ferramenta("jbrowser", ("tools/jbrowser/jbrowser.py",), "Navegador do JDev", "grafico"),
     Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
+    Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
+    Ferramenta("janalyzer", ("tools/JAnalyzer.py", "JAnalyzer.py"), "Analisador do projeto (linhas, tamanhos, git)", "terminal"),
 ]
 ESPERA_FERRAMENTA = 0.25     # segundos: se a gráfica morrer logo ao abrir, o erro aparece no prompt
 RE_TK = re.compile(r"^\s*(?:import tkinter|from tkinter)", re.M)

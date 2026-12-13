@@ -9,7 +9,7 @@ from unittest import mock
 from tests import _paths  # noqa: F401
 import JShell
 
-ESPERADOS = ["jcava", "jclass", "jplayer", "jscreens", "jwrite", "jslides", "jgrab", "jbrowser", "jrelogio"]
+ESPERADOS = ["jcava", "jclass", "jplayer", "jscreens", "jwrite", "jslides", "jgrab", "jbrowser", "jrelogio", "janalyzer"]
 
 
 class Base(unittest.TestCase):
