@@ -1399,6 +1399,9 @@ class Ferramenta:
     tipo: str = "auto"               # "terminal" | "grafico" | "auto" (gráfica se o script importa tkinter)
     aliases: tuple = ()
     texto: tuple = ("-h", "--help", "--version")   # com estes argumentos, mesmo a gráfica roda no terminal
+    opcoes: tuple = ()               # flags que o Tab completa (vazio = só caminhos, como antes)
+    valores: tuple = ()              # (flag, (valores...)) ou (flag, "temas") = temas do jtheme
+    extensoes: tuple = ()            # no argumento posicional, o Tab só mostra estas extensões (+ pastas)
 
     def resolver(self):
         for rel in self.caminhos:
@@ -1426,7 +1429,12 @@ FERRAMENTAS = [
     Ferramenta("jgrab", ("tools/JGrab.py",), "Captura de tela"),
     Ferramenta("jbrowser", ("tools/jbrowser/jbrowser.py",), "Navegador do JDev", "grafico"),
     Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
-    Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
+    Ferramenta("jsprites", ("tools/JSprites.py",), "Editor de sprites no terminal", "terminal",
+               opcoes=("-h", "--help", "-s", "--tamanho", "--paleta", "--tema"),
+               valores=(("--paleta", ("pico8", "gameboy")), ("--tema", "temas"),
+                        ("-s", ("8x8", "16x16", "32x32")),
+                        ("--tamanho", ("8x8", "16x16", "32x32"))),
+               extensoes=(".json", ".py")),
     Ferramenta("janalyzer", ("tools/JAnalyzer.py", "JAnalyzer.py"), "Analisador do projeto (linhas, tamanhos, git)", "terminal"),
 ]
 ESPERA_FERRAMENTA = 0.25     # segundos: se a gráfica morrer logo ao abrir, o erro aparece no prompt
@@ -2407,7 +2415,7 @@ def desescapar(texto):
     return re.sub(r"\\(.)", r"\1", texto)
 
 
-def completar_caminho(cru, so_pastas=False):
+def completar_caminho(cru, so_pastas=False, extensoes=()):
     """`cru` = palavra como digitada. Devolve [(texto_que_substitui_cru, nome_exibido, é_pasta)]."""
     aspa = cru[0] if cru[:1] in ("'", '"') else None
     corpo = cru[1:] if aspa else cru
@@ -2426,7 +2434,9 @@ def completar_caminho(cru, so_pastas=False):
 
     def filtrar(f):
         return [(n, d) for n, d in entradas
-                if f(n) and (mostrar_ocultos or not n.startswith(".")) and (d or not so_pastas)]
+                if f(n) and (mostrar_ocultos or not n.startswith("."))
+                and (d or not so_pastas)
+                and (d or not extensoes or n.lower().endswith(extensoes))]
     achados = filtrar(lambda n: n.startswith(base)) or filtrar(lambda n: n.lower().startswith(base.lower()))
     achados.sort(key=lambda x: (not x[1], x[0].lower()))
     saida = []
@@ -2479,6 +2489,26 @@ def nomes_de_comando(prefixo):
     return achados[:300]
 
 
+def _completar_ferramenta(cmd, palavras, cru):
+    """Tab nos argumentos de uma ferramenta registrada com `opcoes`.
+    `palavras` = [comando, ..., palavra_atual]. None = não é comigo, segue o fluxo normal."""
+    f = next((f for f in FERRAMENTAS if cmd in (f.nome, *f.aliases)), None)
+    if f is None or not f.opcoes:
+        return None
+    anterior = palavras[-2] if len(palavras) >= 2 else ""
+    valores = dict(f.valores)
+    if anterior in valores:
+        opcoes = valores[anterior]
+        if opcoes == "temas":
+            opcoes = tuple(jtheme.THEMES) if jtheme is not None else ()
+        return len(cru), [(v + " ", v, False) for v in opcoes if v.startswith(cru)]
+    if cru.startswith("-"):
+        return len(cru), [(o + " ", o, False) for o in f.opcoes if o.startswith(cru)]
+    if f.extensoes:
+        return len(cru), completar_caminho(cru, extensoes=f.extensoes)
+    return None
+
+
 def gerar_completions(texto):
     """Lógica pura da completion. Devolve (tamanho_da_palavra_substituída, [(texto, exibir, é_pasta)])."""
     cru, cword, palavras, ult_op = palavras_do_comando(texto)
@@ -2501,6 +2531,10 @@ def gerar_completions(texto):
         return len(cru), completar_caminho(cru)
 
     cmd = palavras[pular] if palavras else ""
+    # 0) ferramentas do JDev com opções registradas (jsprites --tema <Tab>...)
+    comp = _completar_ferramenta(cmd, palavras[pular:], cru)
+    if comp is not None:
+        return comp
     # 1) completion programável do bash (git, xbps, ssh, systemctl...)
     if MOTOR is not None and cmd:
         ultima = cru

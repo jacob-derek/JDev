@@ -1,8 +1,18 @@
 #!/bin/sh
 set -eu
 # Funciona também via link simbólico (ex.: ~/.local/bin/jwm -> ~/JDev/start-jwm).
-SELF=$(readlink -f -- "$0" 2>/dev/null || printf '%s' "$0")
+# $0 pode vir pelado ("jwm", achado pelo PATH): readlink -f sozinho resolveria
+# relativo à pasta atual e o HERE sairia errado. Procura no PATH antes.
+case "$0" in
+    */*) SELF=$0 ;;
+    *)   SELF=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+SELF=$(readlink -f -- "$SELF" 2>/dev/null || printf '%s' "$SELF")
 HERE=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+# Último recurso: se não achou a sessão do lado, procura no ~/JDev.
+if [ ! -f "$HERE/jwm-session" ] && [ -f "$HOME/JDev/jwm-session" ]; then
+    HERE=$HOME/JDev
+fi
 
 # Uso: jwm [--no-ui]    --no-ui (ou --no-jdesk): só o gerenciador de janelas, sem JDesk e sem JBar.
 case "${1:-}" in
@@ -35,4 +45,29 @@ if [ -z "$DISPLAY_ID" ]; then
     echo "JWM: nenhum display livre entre :0 e :9 (há um X travado? veja /tmp/.X11-unix)." >&2
     exit 1
 fi
-exec startx "$HERE/jwm-session" "$@" -- "$DISPLAY_ID" -nolisten tcp
+# Sem `exec`: quando a sessão acaba, o controle volta pra cá, no tty. A saída
+# do Xorg/xinit vai pro log (não polui o tty) e a despedida limpa a tela.
+LOG_XORG=${XDG_CACHE_HOME:-$HOME/.cache}/jdev/xorg-sessao.log
+mkdir -p "$(dirname -- "$LOG_XORG")" 2>/dev/null || LOG_XORG=/dev/null
+tamanho() { if [ -f "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+DESDE_JWM=$(tamanho "${XDG_CACHE_HOME:-$HOME/.cache}/jwm.log")
+DESDE_SESSAO=$(tamanho "${XDG_CACHE_HOME:-$HOME/.cache}/jwm-session.log")
+DESDE_XORG=$(tamanho "$LOG_XORG")
+INICIO=$(date +%s)
+CODIGO=0
+startx "$HERE/jwm-session" "$@" -- "$DISPLAY_ID" -nolisten tcp >>"$LOG_XORG" 2>&1 || CODIGO=$?
+DURACAO=$(( $(date +%s) - INICIO ))
+
+# Limpa a poluição do Xorg do tty (tela + rolagem) e deixa a despedida com
+# o resumo do que rolou na sessão (jtxau.py, nas cores do jtheme).
+if [ -t 1 ]; then
+    printf '\033[H\033[2J\033[3J'
+fi
+if [ -f "$HERE/jtxau.py" ]; then
+    python3 "$HERE/jtxau.py" --duracao "$DURACAO" --codigo "$CODIGO" \
+        --desde-jwm "$DESDE_JWM" --desde-sessao "$DESDE_SESSAO" \
+        --desde-xorg "$DESDE_XORG" || true
+else
+    printf '\n  sessão JDev encerrada. jwm pra voltar.\n\n'
+fi
+exit "$CODIGO"
