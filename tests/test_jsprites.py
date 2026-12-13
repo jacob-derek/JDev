@@ -1002,29 +1002,27 @@ class TestTerminalDeVerdade(unittest.TestCase):
         import os
         import pty
         import struct
+        import subprocess
         import termios
         cmd = ["python3", "-I", str(_CAMINHO)] + ([str(self.arq)] if arq else []) + list(args)
         env = {"HOME": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8",
                "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            try:
-                os.execvpe("python3", cmd, env)
-            finally:
-                os._exit(127)              # se o exec falhar, o filho nunca roda os testes
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+        # openpty + Popen em vez de pty.fork(): a suíte tem threads de outros testes,
+        # e fork() de processo com threads pode travar o filho (e avisa no Python 3.12+)
+        mestre, escravo = pty.openpty()
+        fcntl.ioctl(escravo, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+        self.proc = subprocess.Popen(cmd, stdin=escravo, stdout=escravo, stderr=escravo,
+                                     env=env, start_new_session=True, close_fds=True)
+        os.close(escravo)
+        self.fd, self.pid = mestre, self.proc.pid
         self.addCleanup(self._matar)
         self.saida = self.ler(0.8)
 
     def _matar(self):
         import os
-        import signal
-        if self.pid and self.pid > 0:      # nunca kill(-1): isso mataria tudo
-            try:
-                os.kill(self.pid, signal.SIGKILL)
-                os.waitpid(self.pid, 0)
-            except (OSError, ChildProcessError):
-                pass
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait()
         try:
             os.close(self.fd)
         except OSError:
@@ -1052,18 +1050,14 @@ class TestTerminalDeVerdade(unittest.TestCase):
         return self.ler(espera)
 
     def esperar_fim(self, tempo=3.0):
-        import os
         import time
-        fim = time.time() + tempo
-        while time.time() < fim:
-            self.ler(0.1)
-            try:
-                pid, st = os.waitpid(self.pid, os.WNOHANG)
-            except ChildProcessError:
-                return None
-            if pid:
-                self.pid = None
-                return os.waitstatus_to_exitcode(st)
+        prazo = time.monotonic() + tempo
+        while time.monotonic() < prazo:
+            self.ler(0.1)                              # drena a saída enquanto espera
+            codigo = self.proc.poll()
+            if codigo is not None:
+                return codigo
+            time.sleep(0.02)                           # ler() pode voltar na hora (fd fechado)
         self.fail("o JSprites não terminou")
 
     def celula(self, x, y, tam=8):
