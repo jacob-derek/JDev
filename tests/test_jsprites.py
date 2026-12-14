@@ -586,7 +586,7 @@ class TestEditorRobusto(unittest.TestCase):
     def test_colar_no_prompt_insere_texto_limpo(self):
         self.ed.tratar(("tecla", "h"))
         self.ed.tratar(("colar", "ab\ncd\x1b"))
-        self.assertEqual(self.ed.prompt["texto"], "#abcd")
+        self.assertEqual(self.ed.prompt["texto"], "abcd")   # colar substitui a sugestão
 
     def test_prompt_tem_limite(self):
         self.ed.tratar(("tecla", "h"))
@@ -983,6 +983,163 @@ def _tem_pty():
         return True
     except ImportError:
         return False
+
+
+class TestAchadosDoMuse(unittest.TestCase):
+    """Regressões dos problemas achados no teste de quebra (entrega A)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.ed = js.Editor(js.Sprite(8, 8), tela=(100, 40))
+
+    def digita(self, texto):
+        for ch in texto:
+            self.ed.tratar(("tecla", ch))
+
+    # -- perde dados --
+    def test_gravar_atomico_nao_segue_symlink_plantado(self):
+        import os
+        vitima = self.tmp / "vitima.txt"
+        vitima.write_text("IMPORTANTE")
+        (self.tmp / f".alvo.json.{os.getpid()}.tmp").symlink_to(vitima)
+        js.gravar_atomico(self.tmp / "alvo.json", "NOVO")
+        self.assertEqual(vitima.read_text(), "IMPORTANTE")
+        self.assertFalse((self.tmp / "alvo.json").is_symlink())
+        self.assertEqual((self.tmp / "alvo.json").read_text(), "NOVO")
+
+    def test_gravar_atomico_mantem_permissao(self):
+        alvo = self.tmp / "a.json"
+        alvo.write_text("x")
+        alvo.chmod(0o600)
+        js.gravar_atomico(alvo, "y")
+        self.assertEqual(alvo.stat().st_mode & 0o777, 0o600)
+
+    def test_gravar_atomico_nao_deixa_temporario(self):
+        js.gravar_atomico(self.tmp / "a.json", "y")
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["a.json"])
+
+    def test_decodificador_processa_lote_grande(self):
+        d = js.Decodificador()
+        self.assertEqual(len(d.feed(b"a" * 5000)), 5000)
+        self.assertEqual(len(d.feed(b"\x1b[<32;10;5M" * 400)), 400)
+
+    def test_decodificador_ainda_descarta_lixo_sem_fim(self):
+        d = js.Decodificador()
+        d.feed(b"\x1b[" + b"1;" * 5000)
+        self.assertFalse(d.pendente)
+
+    def test_tamanho_na_linha_de_comando_deixa_sujo(self):
+        arq = self.tmp / "x.json"
+        arq.write_text(js.Sprite(4, 4).exportar_json())
+        capturado = {}
+        with mock.patch.object(js, "rodar", lambda ed: capturado.update(ed=ed)), \
+             mock.patch.object(js.sys, "argv", ["JSprites.py", str(arq), "-s", "2x2"]), \
+             mock.patch.object(js.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(js.sys.stdout, "isatty", return_value=True), \
+             mock.patch.dict(js.os.environ, {"TERM": "xterm"}):
+            js.main()
+        self.assertTrue(capturado["ed"].sujo)
+
+    def test_emergencia_nao_sobrescreve_recuperacao_antiga(self):
+        antiga = self.tmp / "x.recuperado.json"
+        antiga.write_text("RECUPERACAO ANTIGA")
+        ed = js.Editor(js.Sprite(4, 4), self.tmp / "x.json")
+        ed.sujo = True
+        novo = ed.salvar_emergencia()
+        self.assertEqual(antiga.read_text(), "RECUPERACAO ANTIGA")
+        self.assertNotEqual(novo, antiga)
+        self.assertTrue(novo.exists())
+
+    def test_colagem_respeita_limite_enquanto_chega(self):
+        d = js.Decodificador()
+        d.feed(b"\x1b[200~")
+        for _ in range(20):
+            d.feed(b"x" * 65536)
+        self.assertLessEqual(sum(len(p) for p in d._colado), js.COLA_MAX)
+        self.assertEqual(d.feed(b"\x1b[201~"), [("colar", "x" * js.COLA_MAX)])
+
+    # -- erro feio --
+    def test_prompt_hex_substitui_o_texto_inicial(self):
+        self.ed.tratar(("tecla", "h"))
+        self.digita("#ff004d")
+        self.assertEqual(self.ed.prompt["texto"], "#ff004d")
+        self.ed.tratar(("tecla", "enter"))
+        self.assertIn("#ff004d", self.ed.sprite.paleta)
+
+    def test_prompt_tamanho_substitui(self):
+        self.ed.tratar(("tecla", "r"))
+        self.digita("4x5")
+        self.ed.tratar(("tecla", "enter"))
+        self.assertEqual((self.ed.sprite.largura, self.ed.sprite.altura), (4, 5))
+
+    def test_prompt_backspace_ainda_edita_o_texto_inicial(self):
+        self.ed.tratar(("tecla", "r"))
+        self.ed.tratar(("tecla", "backspace"))
+        self.digita("9")
+        self.assertEqual(self.ed.prompt["texto"], "8x9")
+
+    def test_sobrescrever_aceita_s(self):
+        arq = self.tmp / "ja.json"
+        arq.write_text("velho")
+        self.ed.salvar(arq)
+        self.digita("s")
+        self.ed.tratar(("tecla", "enter"))
+        self.assertIn('"pixels"', arq.read_text())
+
+    def test_salvar_como_usa_so_o_nome_digitado(self):
+        self.ed.tratar(("tecla", "s"))
+        self.assertEqual(self.ed.prompt["texto"], "sprite.json")
+        self.digita(str(self.tmp / "heroi.json"))
+        self.ed.tratar(("tecla", "enter"))
+        self.assertTrue((self.tmp / "heroi.json").exists())
+
+    def test_atalhos_em_maiuscula(self):
+        self.ed.tratar(("tecla", "Q"))
+        self.assertTrue(self.ed.sair)
+        ed = js.Editor(js.Sprite(4, 4), tela=(100, 40))
+        ed.tratar(("tecla", "H"))
+        self.assertIsNotNone(ed.prompt)
+
+    def test_trocar_paleta_mantem_a_cor_escolhida(self):
+        self.ed.tratar(("tecla", "h"))
+        self.digita("#123456")
+        self.ed.tratar(("tecla", "enter"))
+        for _ in range(2):
+            self.ed.tratar(("tecla", "p"))
+            self.assertEqual(self.ed.cor_atual(), "#123456")
+
+    def test_extensao_maiuscula_carrega_e_exporta(self):
+        s = js.Sprite(2, 2)
+        s.pintar(0, 0, "#ff004d")
+        arq = self.tmp / "a.PY"
+        js.gravar_atomico(arq, s.exportar_python())
+        self.assertEqual(js.carregar(arq).pixels[0][0], "#ff004d")
+        ed = js.Editor(s, tela=(100, 40))
+        ed._escrever(self.tmp / "saida.PY", trabalho=False)
+        self.assertTrue((self.tmp / "saida.PY").exists())
+        self.assertFalse((self.tmp / "saida.PY.json").exists())
+
+    def test_paleta_gigante_no_arquivo_e_limitada(self):
+        arq = self.tmp / "h.json"
+        arq.write_text(json.dumps({"paleta": ["#%06x" % n for n in range(5000)],
+                                   "pixels": [[None]]}))
+        self.assertEqual(len(js.carregar(arq).paleta), js.PALETA_MAX)
+
+    # -- só estético --
+    def test_arrastar_rapido_faz_linha_continua(self):
+        ed = js.Editor(js.Sprite(8, 2), tela=(100, 40))
+        ed.sel = ed.entradas().index(VERMELHO)
+        x0, y0 = celula_de(ed, 0, 0)
+        x5, y5 = celula_de(ed, 5, 0)
+        ed.tratar(("mouse", "esq", x0, y0, "press"))
+        ed.tratar(("mouse", "esq", x5, y5, "drag"))
+        ed.tratar(("mouse", "esq", x5, y5, "release"))
+        self.assertEqual(ed.sprite.pixels[0][:7], [VERMELHO] * 6 + [None])
+
+    def test_nome_com_quebra_de_linha_nao_estraga_o_quadro(self):
+        ed = js.Editor(js.Sprite(4, 4), Path("/tmp/a\nb.json"), tela=(100, 40))
+        self.assertNotIn("a\nb", ed.desenhar())
 
 
 @unittest.skipUnless(_tem_pty(), "sem pty")

@@ -28,6 +28,7 @@ import os
 import re
 import select
 import shutil
+import stat
 import sys
 import tempfile
 import traceback
@@ -201,17 +202,30 @@ def registrar_erro(texto: str):
 
 def gravar_atomico(caminho: Path, texto: str):
     """Escreve num temporário e troca de nome: ou fica o arquivo novo inteiro,
-    ou fica o antigo intacto."""
+    ou fica o antigo intacto. O temporário tem nome aleatório e é criado com
+    O_EXCL (mkstemp), então um symlink plantado não é seguido; a permissão do
+    arquivo antigo é mantida."""
     destino = Path(os.path.realpath(caminho))
-    tmp = destino.with_name(f".{destino.name}.{os.getpid()}.tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        modo = stat.S_IMODE(destino.stat().st_mode)
+    except OSError:
+        mascara = os.umask(0)
+        os.umask(mascara)
+        modo = 0o666 & ~mascara
+    fd, nome = tempfile.mkstemp(dir=destino.parent, prefix=f".{destino.name}.", suffix=".tmp")
+    tmp = Path(nome)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(texto)
             f.flush()
             try:
                 os.fsync(f.fileno())
             except OSError:
                 pass
+        try:
+            os.chmod(tmp, modo)
+        except OSError:
+            pass
         os.replace(tmp, destino)
     except BaseException:
         try:
@@ -307,7 +321,7 @@ class Sprite:
         paleta = d.get("paleta")
         if paleta is not None and not isinstance(paleta, list):
             raise ValueError("'paleta' precisa ser uma lista de cores")
-        unicas = list(dict.fromkeys(normalizar_hex(c) for c in (paleta or [])))
+        unicas = list(dict.fromkeys(normalizar_hex(c) for c in (paleta or [])))[:PALETA_MAX]
         spr = cls(largura, len(linhas), unicas or None)
         for y, linha in enumerate(linhas):
             for x, cor in enumerate(linha):
@@ -334,7 +348,7 @@ def carregar(caminho: Path) -> Sprite:
         raise ValueError("arquivo grande demais para ser um sprite")
     texto = caminho.read_text(encoding="utf-8")
     try:
-        if caminho.suffix == ".py":
+        if caminho.suffix.lower() == ".py":
             import ast
             ns: dict = {}
             # só atribuições de literais; ast.literal_eval nunca executa código
@@ -376,6 +390,7 @@ class Decodificador:
         self._buf = ""
         self._colando = False
         self._colado: list = []
+        self._colado_n = 0
 
     @property
     def pendente(self) -> bool:
@@ -383,9 +398,10 @@ class Decodificador:
 
     def feed(self, dados: bytes) -> list:
         self._buf += self._dec.decode(dados)
+        ev = self._consumir()                   # primeiro processa o lote inteiro...
         if len(self._buf) > BUF_MAX and not self._colando:
-            self._buf = ""                      # lixo sem fim: recomeça
-        return self._consumir()
+            self._buf = ""                      # ...e só descarta o resto sem fim
+        return ev
 
     def vazar(self, ocioso: float = float("inf")) -> list:
         """`ocioso` = segundos sem chegar byte nenhum. Um ESC solto vira a tecla Esc
@@ -398,6 +414,14 @@ class Decodificador:
             self._buf = ""
         return []
 
+    def _guardar_cola(self, texto: str):
+        """Guarda no máximo COLA_MAX caracteres de uma colagem; o resto é jogado fora."""
+        sobra = COLA_MAX - self._colado_n
+        if sobra > 0 and texto:
+            parte = texto[:sobra]
+            self._colado.append(parte)
+            self._colado_n += len(parte)
+
     def _consumir(self) -> list:
         t, i, ev = self._buf, 0, []
         while i < len(t):
@@ -405,12 +429,12 @@ class Decodificador:
                 fim = t.find(FIM_COLA, i)
                 if fim < 0:
                     corte = max(i, len(t) - (len(FIM_COLA) - 1))
-                    self._colado.append(t[i:corte])
+                    self._guardar_cola(t[i:corte])
                     i = corte
                     break
-                self._colado.append(t[i:fim])
-                ev.append(("colar", "".join(self._colado)[:COLA_MAX]))
-                self._colado, self._colando = [], False
+                self._guardar_cola(t[i:fim])
+                ev.append(("colar", "".join(self._colado)))
+                self._colado, self._colando, self._colado_n = [], False, 0
                 i = fim + len(FIM_COLA)
                 continue
             c = t[i]
@@ -503,6 +527,24 @@ AJUDA_CURTA = (
 )
 
 
+def _linha(x0, y0, x1, y1):
+    """Células de (x0,y0) até (x1,y1) (Bresenham), inclusive as duas pontas."""
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    erro = dx + dy
+    while True:
+        yield x0, y0
+        if (x0, y0) == (x1, y1):
+            return
+        e2 = 2 * erro
+        if e2 >= dy:
+            erro += dy
+            x0 += sx
+        if e2 <= dx:
+            erro += dx
+            y0 += sy
+
+
 class Editor:
     """Estado e comportamento do editor, separados do terminal para dar pra testar."""
 
@@ -522,6 +564,7 @@ class Editor:
         self.sair = False
         self._aviso_saida = False
         self._arrastando = None
+        self._ult = None
         self._grade_anterior = None
 
     # -- paleta --
@@ -636,7 +679,7 @@ class Editor:
     # -- arquivos --
     @staticmethod
     def _com_extensao(caminho: Path) -> Path:
-        if caminho.suffix in (".json", ".py"):
+        if caminho.suffix.lower() in (".json", ".py"):
             return caminho
         return caminho.with_name(caminho.name + ".json")
 
@@ -675,7 +718,7 @@ class Editor:
 
     def _gravar(self, caminho: Path, trabalho: bool):
         try:
-            texto = (self.sprite.exportar_python() if caminho.suffix == ".py"
+            texto = (self.sprite.exportar_python() if caminho.suffix.lower() == ".py"
                      else self.sprite.exportar_json())
             gravar_atomico(caminho, texto)
         except OSError as erro:
@@ -686,6 +729,18 @@ class Editor:
             self.msg = f"salvo em {caminho}"
         else:
             self.msg = f"exportado para {caminho}"
+
+    @staticmethod
+    def _nome_livre(c: Path) -> Path:
+        """Nunca sobrescreve uma recuperação anterior: x.recuperado-2.json, -3..."""
+        if not c.exists():
+            return c
+        base = c.name[:-len(c.suffix)] if c.suffix else c.name
+        for n in range(2, 1000):
+            novo = c.with_name(f"{base}-{n}{c.suffix}")
+            if not novo.exists():
+                return novo
+        return c
 
     def salvar_emergencia(self):
         """Cópia de segurança quando o programa vai morrer com alterações. Devolve o caminho."""
@@ -698,6 +753,7 @@ class Editor:
                        Path(tempfile.gettempdir()) / "jsprites-recuperado.json"]
         for c in candidatos:
             try:
+                c = self._nome_livre(c)
                 gravar_atomico(c, self.sprite.exportar_json())
                 return c
             except OSError:
@@ -706,7 +762,8 @@ class Editor:
 
     # -- prompts de uma linha --
     def _pedir(self, rotulo, texto, ao_confirmar):
-        self.prompt = {"rotulo": rotulo, "texto": texto, "ao_confirmar": ao_confirmar}
+        self.prompt = {"rotulo": rotulo, "texto": texto, "ao_confirmar": ao_confirmar,
+                       "novo": True}   # 1ª tecla digitada substitui o texto sugerido
 
     def _tamanho(self, txt):
         partes = [p for p in re.split(r"[x×,\s]+", txt.strip().lower()) if p]
@@ -756,19 +813,23 @@ class Editor:
 
     def _proxima_paleta(self):
         """Troca o preset mantendo as cores extras que você adicionou."""
+        antes = self.cor_atual()
         nomes = list(PALETAS)
         todas = {c for p in PALETAS.values() for c in p}
         extras = [c for c in self.sprite.paleta if c not in todas]
         self.preset = nomes[(nomes.index(self.preset) + 1) % len(nomes)]
         self.sprite.paleta = (list(PALETAS[self.preset]) + extras)[:PALETA_MAX]
-        self.sel = min(self.sel, len(self.entradas()) - 1)
+        ent = self.entradas()
+        self.sel = ent.index(antes) if antes in ent else min(self.sel, len(ent) - 1)
         self.msg = f"paleta: {self.preset}" + (f" (+{len(extras)} suas)" if extras else "")
 
     def _tratar_prompt(self, ev):
         p = self.prompt
         if ev[0] == "colar":
             limpo = "".join(ch for ch in ev[1] if ch >= " " and ch != "\x7f")
-            p["texto"] = (p["texto"] + limpo)[:PROMPT_MAX]
+            base = "" if p.get("novo") else p["texto"]
+            p["novo"] = False
+            p["texto"] = (base + limpo)[:PROMPT_MAX]
             return
         if ev[0] != "tecla":
             return
@@ -780,9 +841,13 @@ class Editor:
             self.prompt = None
             self.msg = "cancelado"
         elif nome == "backspace":
+            p["novo"] = False
             p["texto"] = p["texto"][:-1]
-        elif len(nome) == 1 and len(p["texto"]) < PROMPT_MAX:
-            p["texto"] += nome
+        elif len(nome) == 1:
+            if p.get("novo"):
+                p["texto"], p["novo"] = "", False
+            if len(p["texto"]) < PROMPT_MAX:
+                p["texto"] += nome
 
     # -- eventos --
     def tratar(self, ev):
@@ -805,6 +870,8 @@ class Editor:
 
     def _tecla(self, nome):
         s = self.sprite
+        if len(nome) == 1 and nome.isalpha() and nome != "T":
+            nome = nome.lower()             # Shift/CapsLock: Q, S, X... valem como q, s, x...
         if nome not in ("q", "esc", "ctrl-c"):
             self._aviso_saida = False
         if nome in ("cima", "baixo", "esq", "dir"):
@@ -857,7 +924,7 @@ class Editor:
             self._trocar_cor(-1 if botao == "roda_cima" else 1)
             return
         if acao == "release":
-            self._arrastando = None
+            self._arrastando = self._ult = None
             return
         if acao == "press":
             self._arrastando = None             # um release perdido não deixa pincel preso
@@ -877,12 +944,18 @@ class Editor:
             elif botao == "esq":
                 self._acao_celula(x, y)
                 self._arrastando = "esq" if self.modo == "lapis" else None
+                self._ult = (x, y)
             elif botao == "dir":
                 self._snapshot()
                 self._pintar(x, y, None)
                 self._arrastando = "dir"
+                self._ult = (x, y)
         elif acao == "drag" and self._arrastando == botao:
-            self._pintar(x, y, self.cor_atual() if botao == "esq" else None)
+            cor = self.cor_atual() if botao == "esq" else None
+            x0, y0 = self._ult or (x, y)
+            for px, py in _linha(x0, y0, x, y):      # arrasto rápido não deixa buracos
+                self._pintar(px, py, cor)
+            self._ult = (x, y)
 
     # -- desenho --
     def desenhar(self) -> str:
@@ -1008,6 +1081,7 @@ class Editor:
         lay = self._layout()
         bx, bloco = lay["bx"], lay["bloco"]
         nome = self.caminho.name if self.caminho else "(sem nome)"
+        nome = "".join(ch if ch.isprintable() else "?" for ch in nome)
 
         # cabeçalho
         put(1, bx, _txt(" " * bloco, bg=t["painel2"]))
@@ -1292,17 +1366,22 @@ def main(argv=None) -> int:
         return 1
     caminho = Path(args.arquivo).expanduser() if args.arquivo else None
     existe = bool(caminho and caminho.exists())
+    mudou = False
     try:
         if existe:
             sprite = carregar(caminho)
+            antes = (sprite.largura, sprite.altura)
             if args.tamanho:
                 sprite.redimensionar(*args.tamanho)
+                mudou = (sprite.largura, sprite.altura) != antes
         else:
             sprite = Sprite(*(args.tamanho or TAM_PADRAO), paleta=PALETAS[args.paleta])
     except (OSError, ValueError) as erro:
         print(f"JSprites: não consegui abrir {caminho}: {erro}", file=sys.stderr)
         return 1
     editor = Editor(sprite, caminho)
+    if mudou:
+        editor.sujo = True          # redimensionou um arquivo existente: q avisa antes de sair
     if not existe:
         editor.preset = args.paleta
     rodar(editor)

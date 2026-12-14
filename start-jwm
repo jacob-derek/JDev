@@ -1,5 +1,11 @@
 #!/bin/sh
 set -eu
+# Sem $HOME (ambiente mínimo): tenta o passwd, senão /tmp. O set -u não pode matar a sessão.
+if [ -z "${HOME:-}" ]; then
+    HOME=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)
+    HOME=${HOME:-/tmp}
+    export HOME
+fi
 # Funciona também via link simbólico (ex.: ~/.local/bin/jwm -> ~/JDev/start-jwm).
 # $0 pode vir pelado ("jwm", achado pelo PATH): readlink -f sozinho resolveria
 # relativo à pasta atual e o HERE sairia errado. Procura no PATH antes.
@@ -47,15 +53,39 @@ if [ -z "$DISPLAY_ID" ]; then
 fi
 # Sem `exec`: quando a sessão acaba, o controle volta pra cá, no tty. A saída
 # do Xorg/xinit vai pro log (não polui o tty) e a despedida limpa a tela.
-LOG_XORG=${XDG_CACHE_HOME:-$HOME/.cache}/jdev/xorg-sessao.log
+CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}
+LOG_XORG=$CACHE_DIR/jdev/xorg-sessao.log
 mkdir -p "$(dirname -- "$LOG_XORG")" 2>/dev/null || LOG_XORG=/dev/null
+# Log do Xorg que não é arquivo comum (pasta, fifo) ou não dá pra abrir: descarta em vez de impedir a sessão.
+if [ -e "$LOG_XORG" ] && [ ! -f "$LOG_XORG" ]; then LOG_XORG=/dev/null; fi
+if [ "$LOG_XORG" != /dev/null ] && ! ( : >>"$LOG_XORG" ) 2>/dev/null; then LOG_XORG=/dev/null; fi
+# Rotação simples: passou de 1 MiB, o antigo vira .1 (um só, o resto some).
+if [ -f "$LOG_XORG" ] && [ "$(wc -c < "$LOG_XORG" | tr -d ' ')" -gt 1048576 ]; then
+    mv -f -- "$LOG_XORG" "$LOG_XORG.1" 2>/dev/null || LOG_XORG=/dev/null
+fi
+# Só arquivo comum conta (um fifo no lugar do log travaria o wc); inode pra detectar log girado no meio da sessão.
 tamanho() { if [ -f "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
-DESDE_JWM=$(tamanho "${XDG_CACHE_HOME:-$HOME/.cache}/jwm.log")
-DESDE_SESSAO=$(tamanho "${XDG_CACHE_HOME:-$HOME/.cache}/jwm-session.log")
-DESDE_XORG=$(tamanho "$LOG_XORG")
+inode() { if [ -f "$1" ]; then stat -c %i -- "$1" 2>/dev/null || echo 0; else echo 0; fi; }
+DESDE_JWM=$(tamanho "$CACHE_DIR/jwm.log");           INO_JWM=$(inode "$CACHE_DIR/jwm.log")
+DESDE_SESSAO=$(tamanho "$CACHE_DIR/jwm-session.log"); INO_SESSAO=$(inode "$CACHE_DIR/jwm-session.log")
+DESDE_XORG=$(tamanho "$LOG_XORG");                    INO_XORG=$(inode "$LOG_XORG")
 INICIO=$(date +%s)
 CODIGO=0
-startx "$HERE/jwm-session" "$@" -- "$DISPLAY_ID" -nolisten tcp >>"$LOG_XORG" 2>&1 || CODIGO=$?
+# O startx roda em segundo plano (com o mesmo terminal) pra o script poder
+# reagir a TERM/HUP/INT: repassa o sinal ao startx e espera ele fechar de verdade,
+# em vez de morrer deixando o X órfão e sem despedida.
+# (O dash troca o stdin de comando em segundo plano por /dev/null, mesmo com `<&0`;
+# por isso o terminal é duplicado no fd 3 antes e o startx lê dele.)
+exec 3<&0
+startx "$HERE/jwm-session" "$@" -- "$DISPLAY_ID" -nolisten tcp <&3 >>"$LOG_XORG" 2>&1 &
+PID_X=$!
+exec 3<&-
+trap 'kill -TERM "$PID_X" 2>/dev/null || true' TERM HUP INT
+while :; do
+    if wait "$PID_X"; then CODIGO=0; else CODIGO=$?; fi
+    kill -0 "$PID_X" 2>/dev/null || break      # wait voltou por causa do sinal: ainda vivo, espera mais
+done
+trap - TERM HUP INT
 DURACAO=$(( $(date +%s) - INICIO ))
 
 # Limpa a poluição do Xorg do tty (tela + rolagem) e deixa a despedida com
@@ -64,9 +94,12 @@ if [ -t 1 ]; then
     printf '\033[H\033[2J\033[3J'
 fi
 if [ -f "$HERE/jtxau.py" ]; then
-    python3 "$HERE/jtxau.py" --duracao "$DURACAO" --codigo "$CODIGO" \
+    # `timeout` (se existir): a despedida nunca pode prender o tty.
+    if command -v timeout >/dev/null 2>&1; then LIMITE="timeout 10"; else LIMITE=; fi
+    $LIMITE python3 "$HERE/jtxau.py" --duracao "$DURACAO" --codigo "$CODIGO" \
         --desde-jwm "$DESDE_JWM" --desde-sessao "$DESDE_SESSAO" \
-        --desde-xorg "$DESDE_XORG" || true
+        --desde-xorg "$DESDE_XORG" --ino-jwm "$INO_JWM" --ino-sessao "$INO_SESSAO" \
+        --ino-xorg "$INO_XORG" --log-xorg "$LOG_XORG" || true
 else
     printf '\n  sessão JDev encerrada. jwm pra voltar.\n\n'
 fi
