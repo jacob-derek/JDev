@@ -1473,6 +1473,22 @@ def _log_ferramenta(nome):
         return None
 
 
+RE_ERRO_SAIDA = re.compile(r"traceback|erro|error|fatal|exception", re.I)
+
+
+def _cauda_do_log(log, inicio, linhas=4):
+    """As últimas linhas que a ferramenta escreveu NESTA execução (o log é em append: não vale o que veio antes)."""
+    if not log:
+        return ""
+    try:
+        with open(log, "rb") as fh:
+            fh.seek(max(inicio, 0))
+            dados = fh.read(65536)
+    except OSError:
+        return ""
+    return "\n".join(dados.decode("utf-8", errors="replace").splitlines()[-linhas:])
+
+
 def rodar_ferramenta(f, args):
     script = f.resolver()
     if script is None:
@@ -1491,8 +1507,11 @@ def rodar_ferramenta(f, args):
         except OSError as e:
             return erro(esc(str(e)))
     log = _log_ferramenta(f.nome)
+    inicio = 0
     try:
         saida = open(log, "ab") if log else subprocess.DEVNULL
+        if log:
+            inicio = os.fstat(saida.fileno()).st_size   # o log é em append: só vale o que vier daqui pra frente
     except OSError:
         log, saida = None, subprocess.DEVNULL
     try:
@@ -1506,26 +1525,42 @@ def rodar_ferramenta(f, args):
     threading.Thread(target=proc.wait, daemon=True).start()   # sem processo zumbi
     time.sleep(ESPERA_FERRAMENTA)
     codigo = proc.poll()
-    if codigo not in (None, 0):
-        cauda = ""
-        try:
-            cauda = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:]) if log else ""
-        except OSError:
-            pass
-        return erro(f"<command>{esc(f.nome)}</command> fechou com erro (código {codigo})."
-                    + (f"\n<secondary>{esc(cauda)}</secondary>" if cauda else ""))
+    if codigo is not None:
+        cauda = _cauda_do_log(log, inicio)
+        if codigo != 0:
+            return erro(f"<command>{esc(f.nome)}</command> fechou com erro (código {codigo})."
+                        + (f"\n<secondary>{esc(cauda)}</secondary>" if cauda else ""))
+        if cauda:      # saiu com 0 na hora, sem abrir janela, e falou alguma coisa: não é "Aberto"
+            msg = (f"<command>{esc(f.nome)}</command> terminou na hora, sem abrir janela:"
+                   f"\n<secondary>{esc(cauda)}</secondary>")
+            return erro(msg) if RE_ERRO_SAIDA.search(cauda) else (imprimir(msg) or 0)
     imprimir(f"<secondary>Aberto:</secondary> <command>{esc(f.nome)}</command>")
     return 0
 
 
+def _aviso_registro(msg):
+    print(f"JShell: aviso: {msg}", file=sys.stderr)
+
+
 def _registrar_ferramenta(f):
+    """Registra a ferramenta como comando. Devolve False (com aviso) se o nome já é de outro comando:
+    uma ferramenta nunca substitui um comando interno nem outra ferramenta em silêncio."""
+    if f.nome in COMANDOS:
+        _aviso_registro(f"ferramenta '{f.nome}' ignorada: já existe um comando com esse nome")
+        return False
+    livres = tuple(a for a in f.aliases if a not in COMANDOS and a != f.nome)
+    for a in f.aliases:
+        if a not in livres:
+            _aviso_registro(f"apelido '{a}' da ferramenta '{f.nome}' ignorado: já existe um comando com esse nome")
+    f.aliases = livres
+
     def comando_ferramenta(args):
         return rodar_ferramenta(f, args)
     comando(f.nome, "[argumentos]", f.desc, "Ferramentas", aliases=f.aliases)(comando_ferramenta)
+    return True
 
 
-for _f in FERRAMENTAS:
-    _registrar_ferramenta(_f)
+FERRAMENTAS[:] = [_f for _f in FERRAMENTAS if _registrar_ferramenta(_f)]
 
 
 @comando("tools", "", "Lista as ferramentas do JDev", "Ferramentas", aliases=("ferramentas",))
@@ -2458,6 +2493,10 @@ def palavras_do_comando(texto):
     `palavras` são as palavras do comando simples atual (como o COMP_WORDS do bash)."""
     toks = escanear(texto)
     termina_em_espaco = texto == "" or texto[-1].isspace()
+    # espaço dentro de aspa aberta ('pasta com ) ou escapado (com\\ ) ainda é parte da palavra:
+    # o escaneador estende o token até o fim do texto nesses casos
+    if termina_em_espaco and toks and toks[-1][2] == "w" and toks[-1][1] >= len(texto):
+        termina_em_espaco = False
     inicio = 0
     for k, (_, _, tipo, t, _) in enumerate(toks):
         if tipo == "o" and t in FRONTEIRAS:
@@ -2497,6 +2536,14 @@ def _completar_ferramenta(cmd, palavras, cru):
         return None
     anterior = palavras[-2] if len(palavras) >= 2 else ""
     valores = dict(f.valores)
+    if "--" in palavras[1:-1]:           # depois de `--` só há argumentos posicionais (arquivos)
+        return len(cru), completar_caminho(cru, extensoes=f.extensoes)
+    flag, igual, parte = cru.partition("=")
+    if igual and flag.startswith("-") and flag in valores:     # --tema=gru<Tab>
+        opcoes = valores[flag]
+        if opcoes == "temas":
+            opcoes = tuple(jtheme.THEMES) if jtheme is not None else ()
+        return len(parte), [(v + " ", v, False) for v in opcoes if v.startswith(parte)]
     if anterior in valores:
         opcoes = valores[anterior]
         if opcoes == "temas":
@@ -2519,7 +2566,7 @@ def gerar_completions(texto):
         pular += 1
     posicao_comando = (cword == pular) and not redirecionando
 
-    if cru.startswith("$") and not cru.startswith("${") and not cru.startswith("$("):
+    if cru.startswith("$") and not cru.startswith("${") and not cru.startswith("$(") and "/" not in cru:
         nome = cru[1:]
         vars_ = sorted(k for k in os.environ if k.startswith(nome))
         return len(cru), [("$" + k, "$" + k, False) for k in vars_[:300]]
