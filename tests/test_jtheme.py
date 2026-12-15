@@ -43,7 +43,7 @@ class TestDados(unittest.TestCase):
     def test_todos_os_temas_tem_as_mesmas_chaves(self):
         esperado = set(jtheme.THEMES["tokyonight"])
         for nome, t in jtheme.THEMES.items():
-            self.assertEqual(set(t), esperado, nome)
+            self.assertEqual(set(t) - {"float"}, esperado, nome)
 
     def test_todas_as_cores_sao_hex_validos(self):
         for nome, t in jtheme.THEMES.items():
@@ -56,9 +56,9 @@ class TestDados(unittest.TestCase):
             self.assertGreaterEqual(contraste(t["on_accent"], t["focus"]), 3.5, nome)
             self.assertGreaterEqual(contraste(t["on_bright"], t["green"]), 3.5, nome)
 
-    def test_apenas_o_dawn_e_claro(self):
+    def test_temas_claros(self):
         claros = [n for n, t in jtheme.THEMES.items() if t["light"]]
-        self.assertEqual(claros, ["dawn"])
+        self.assertEqual(claros, ["dawn", "doce", "acme"])
 
 
 class TestEscolha(unittest.TestCase):

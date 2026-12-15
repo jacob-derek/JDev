@@ -13,6 +13,7 @@ python-xlib; sys_platform == 'linux'     # JWM
 psutil              # CPU, RAM e rede na JBar
 pillow              # prévia de imagens no JFiles
 pyperclip           # copiar/colar do sistema no JCode
+jeepney; sys_platform == 'linux'   # JToast (notificações); sem ele o jwm-session pula o JToast
 
 # Windows apenas
 pywinpty; sys_platform == 'win32'

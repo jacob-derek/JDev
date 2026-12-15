@@ -1,0 +1,11 @@
+{
+  "name": "JDev Engineering Study Reader",
+  "short_name": "JDev Reader",
+  "description": "Offline-first technical reading for JDev Engineering Study",
+  "start_url": "/engineering-study/reader/",
+  "scope": "/engineering-study/reader/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbfaf7",
+  "theme_color": "#f5f3ee"
+}
