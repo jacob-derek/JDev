@@ -363,7 +363,7 @@ def rodar(sem_ui: bool = False) -> None:
     tocar(CORTINA)
     t0 = time.monotonic()
     fase = "carrega"                    # carrega (pontinhos) → revela (bando passa)
-    aves, inicio_voo, t_revela = [], 0.0, 0.0
+    aves, t_revela = [], 0.0
     quadros, pior, anterior, travadas = 0, 0.0, time.monotonic(), 0
     cpu0 = time.process_time()
     ultimo_lift = 0.0
@@ -392,7 +392,7 @@ def rodar(sem_ui: bool = False) -> None:
                     cena.revelar_passo(total)
                 if not cena.restantes and (passaram(aves, t) or t - t_revela >= VOO_FINAL_S + REVELA_S):
                     break
-            visiveis = cena.passaros(aves, t, extra)
+            cena.passaros(aves, t, extra)
             if t - ultimo_lift > 0.15:       # janelas novas do JDev nascem por cima: mantém tudo no topo
                 cena.subir()
                 ultimo_lift = t

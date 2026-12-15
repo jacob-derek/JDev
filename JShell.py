@@ -35,7 +35,8 @@ try:  # ícones conforme o terminal (JICONES=nerd|emoji|ascii); sem jicons.py, e
     from jicons import ARQUIVO, LINK, PASTA, PASTA_ABERTA, icone as _icone_ls
 except ImportError:
     PASTA, PASTA_ABERTA, ARQUIVO, LINK = "📁", "📂", "📄", "🔗"
-    _icone_ls = lambda nome, tipo="f": PASTA if tipo == "d" else LINK if tipo == "l" else ARQUIVO
+    def _icone_ls(nome, tipo="f"):
+        return PASTA if tipo == "d" else LINK if tipo == "l" else ARQUIVO
 
 from prompt_toolkit import PromptSession, print_formatted_text, HTML
 from prompt_toolkit.application import get_app_or_none

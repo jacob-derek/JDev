@@ -1,8 +1,14 @@
-import colorsys, json, os, subprocess, sys, tempfile, unittest
+import colorsys
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jtheme, jwall
-from PIL import Image
+import jtheme  # noqa: E402
+import jwall  # noqa: E402
+from PIL import Image  # noqa: E402
 
 AQUI = str(Path(__file__).resolve().parent.parent)
 

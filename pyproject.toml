@@ -13,3 +13,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Ferramentas opcionais, ainda não revisadas (TODO): apagar esta linha quando estiverem limpas.
 "tools/**" = ["F401", "F841", "B904", "B905", "B009"]
+# JPlayer ainda usa várias instruções por linha (a:b; c:d): arrumar numa passada de formatação separada.
+"tools/JPlayer.py" = ["E702", "E401"]
+# Rascunho antigo do popup (não é teste nem código do JDev); apague o arquivo quando quiser.
+"tests/jpopup.py" = ["E", "F", "W", "B"]

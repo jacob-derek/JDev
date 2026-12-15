@@ -220,7 +220,7 @@ def git_jdev() -> list:
     status = proc.stdout
     n = len([l for l in status.splitlines() if l.strip()])
     if not n:
-        return [(0, f"JDev limpo no git" + (f" (branch {branch})" if branch else ""))]
+        return [(0, "JDev limpo no git" + (f" (branch {branch})" if branch else ""))]
     return [(1, f"{n} arquivo(s) do JDev sem commit"
                 + (f" na branch {branch}" if branch else "") + " — não esquece de subir")]
 

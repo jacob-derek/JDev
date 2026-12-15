@@ -171,9 +171,11 @@ def decode_sixel(body):
                 x += 1
             i += m.end()
         elif c == "$":
-            x = 0; i += 1
+            x = 0
+            i += 1
         elif c == "-":
-            x = 0; y += 6; i += 1
+            x, y = 0, y + 6
+            i += 1
         elif c == '"':
             m = re.match(r'"[\d;]*', body[i:])
             i += m.end() if m else 1
@@ -183,7 +185,8 @@ def decode_sixel(body):
                 if mask >> dy & 1:
                     pixels[(x, y + dy)] = cor
                     max_x, max_y = max(max_x, x), max(max_y, y + dy)
-            x += 1; i += 1
+            x += 1
+            i += 1
         else:
             i += 1
     if not pixels:

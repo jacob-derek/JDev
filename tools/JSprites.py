@@ -1125,9 +1125,9 @@ class Editor:
             # prévia com meio-bloco: cada caractere são 2 pixels verticais
             px = lay["canvas_x"] - 19
             caixa(px, 2, 18, alt_painel, "prévia", fundo=t["painel"])
-            passo = max(1, -(-s.largura // 16))
-            prev_w = -(-s.largura // passo)
-            prev_h = -(-(-(-s.altura // passo)) // 2)
+            passo = max(1, _teto(s.largura, 16))
+            prev_w = _teto(s.largura, passo)
+            prev_h = _teto(_teto(s.altura, passo), 2)
             info = 3 if alt_painel >= 14 else 0
             area = alt_painel - 2 - info
             prev_y = 3 + max(0, (area - prev_h) // 2)
@@ -1337,6 +1337,11 @@ def rodar(editor: Editor):
                     print(f"JSprites: trabalho não salvo guardado em {caminho}", file=sys.stderr)
                 except OSError:
                     pass
+
+
+def _teto(a, b):
+    """Divisão com arredondamento pra cima (inteiros)."""
+    return -(-a // b)
 
 
 def _tamanho_arg(txt):

@@ -519,7 +519,7 @@ class JDesk:
 def main():
     enable_dpi_awareness()
     root = tk.Tk()
-    desk = JDesk(root)
+    _desk = JDesk(root)   # mantém a referência viva enquanto o Tk roda
     # A tela de abertura espera até que a interface inicial tenha sido montada e
     # Tk tenha processado o primeiro desenho (incluindo os painéis do workspace 1).
     def sinalizar_pronto():

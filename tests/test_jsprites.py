@@ -1,4 +1,5 @@
 """Testes do JSprites (lógica, entrada, editor e desenho — sem terminal real)."""
+import argparse
 import importlib.util
 import json
 import re
@@ -467,9 +468,9 @@ class TestDesenho(unittest.TestCase):
 class TestCli(unittest.TestCase):
     def test_tamanho_arg(self):
         self.assertEqual(js._tamanho_arg("8x12"), (8, 12))
-        with self.assertRaises(Exception):
+        with self.assertRaises(argparse.ArgumentTypeError):
             js._tamanho_arg("0x0")
-        with self.assertRaises(Exception):
+        with self.assertRaises(argparse.ArgumentTypeError):
             js._tamanho_arg("abc")
 
 
@@ -1305,7 +1306,7 @@ class TestTerminalDeVerdade(unittest.TestCase):
         self.assertEqual(self.arq.read_text(), "isso não é json")   # não mexeu no arquivo
 
     def test_abre_o_que_ele_mesmo_salvou(self):
-        js.Sprite(5, 3).pixels  # sanidade
+        self.assertIsNotNone(js.Sprite(5, 3).pixels)  # sanidade
         s = js.Sprite(5, 3)
         s.pintar(4, 2, "#00e436")
         self.arq.write_text(s.exportar_json())

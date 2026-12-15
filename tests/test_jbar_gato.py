@@ -38,7 +38,9 @@ class Falsa(JBar.StatusBar):
         self.HEIGHT = 44
     def delete(self, tag): self.itens = [i for i in self.itens if i[0] != tag]
     def create_rectangle(self, *a, **k): self.itens.append((k.get("tags"), a, k.get("fill")))
-    def after(self, ms, fn=None): self.agendado.append(ms); return len(self.agendado)
+    def after(self, ms, fn=None):
+        self.agendado.append(ms)
+        return len(self.agendado)
 
 
 class T(unittest.TestCase):

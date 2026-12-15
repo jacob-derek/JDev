@@ -197,7 +197,7 @@ def apply(node, table, parent=None, variables=None):
     found = [(decl, (spec, order)) for k in keys for chain, spec, order, decl in table.get(k, ())
              if matches(node, chain, len(chain) - 1)]
     merged = {}
-    for decl, rank in sorted(found, key=lambda f: f[1]):
+    for decl, _rank in sorted(found, key=lambda f: f[1]):
         for k, (v, important) in decl.items():
             if important or not merged.get(k, ("", False))[1]:
                 merged[k] = (v, important)

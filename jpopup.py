@@ -13,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-from calendar import monthrange
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -422,8 +421,8 @@ def alternar_mudo():
 # ══════════════════════════════════════════════════════════════════════════════
 #  Tk
 # ══════════════════════════════════════════════════════════════════════════════
-import tkinter as tk
-from tkinter import font as tkfont
+import tkinter as tk  # noqa: E402
+from tkinter import font as tkfont  # noqa: E402
 
 
 class PopupBase(tk.Toplevel):
@@ -1049,7 +1048,8 @@ class PainelCentral(PopupBase):
 
     def _icone(self, nome, cx, cy, cor, fundo):
         cv, k = self.cv, self.k
-        L = lambda *v: [cx + a * k if i % 2 == 0 else cy + a * k for i, a in enumerate(v)]
+        def L(*v):
+            return [cx + a * k if i % 2 == 0 else cy + a * k for i, a in enumerate(v)]
         w = max(2, round(2 * k))
         if nome == "wifi":
             for r in (12, 8, 4):
