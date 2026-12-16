@@ -205,6 +205,7 @@ class JWM:
         self._anim: dict[int, list] = {}      # wid -> [inicio, cor_de, cor_para, cliente]
         self._recarga: Optional[dict] = None   # recarga de cores em curso (esperando a cortina dos passarinhos)
         self._pedir_recarga = False            # SIGUSR1 chegou
+        self.tema_rev = 0                      # sobe a cada recarga de cores; a JBar repinta quando muda
         self._ultimo_aviso = 0.0
         self._sig_r: Optional[int] = None
         self._claim_root()
@@ -448,7 +449,7 @@ class JWM:
         dados = {"pid": os.getpid(), "bar": self.bar_visible, "mode": self.mode, "split": ws.next_orient,
                  "title": (c.title if c else "") or "", "ws": self.current_ws + 1,
                  # para a JBar solo: quantos workspaces, quais têm janelas (0-based) e onde fica a faixa dela
-                 "n_ws": len(self.workspaces),
+                 "n_ws": len(self.workspaces), "tema_rev": self.tema_rev,
                  "ws_used": [i for i, w in enumerate(self.workspaces) if w.clients]}
         if self.bar_solo:
             mx, my, mw, mh = self._monitor_rect(self.desk_monitor)
@@ -779,6 +780,8 @@ class JWM:
             pass
         nome = getattr(_T, "NOME", "?")
         log.info("Cores recarregadas (tema %s)", nome)
+        self.tema_rev += 1
+        self._write_state()
         self._avisar("JWM", f"Cores recarregadas: {nome}")
 
     def _grab_window_buttons(self, win, wid: int) -> None:

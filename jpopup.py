@@ -332,6 +332,23 @@ except ImportError:   # sem o jtheme.py ao lado vale o Tokyo Night embutido
     GREEN, YELLOW, BLUE = "#9ece6a", "#e0af68", "#7aa2f7"
     GAP, PILL_H, BAR_FONT = 8, 34, 12
 
+_NOMES_COR = (("BAR_BG", "DESK_BG"), ("PILL_BG", "PILL_BG"), ("PILL_HOVER", "PILL_HOVER"), ("LINE", "LINE"),
+              ("FG", "FG"), ("DIM", "DIM"), ("FOCUS", "FOCUS"), ("CYAN", "CYAN"), ("RED", "RED"),
+              ("GREEN", "GREEN"), ("YELLOW", "YELLOW"), ("BLUE", "BLUE"), ("DARK", "DARK"),
+              ("ON_ACCENT", "ON_ACCENT"))
+
+
+def recarregar_paleta():
+    """Relê as cores do jtheme (já recarregado pela JBar). Popups abertos DEPOIS disto saem no tema novo."""
+    global COR_GATO_CINZA
+    if jtheme is None:
+        return
+    g = globals()
+    for aqui, no_tema in _NOMES_COR:
+        g[aqui] = getattr(jtheme, no_tema)
+    COR_GATO_CINZA = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
+
+
 try:   # a gatinha é a mesma da JBar (importada, nunca copiada)
     import jcatsprite as jcat
 except ImportError:

@@ -1629,7 +1629,7 @@ def cmd_tema(args):
         pass
     ok(f"Tema <info>{esc(jtheme.NOME)}</info> gravado.")
     quem = "JShell e JWM já mudaram" if _recarregar_jwm() else "JShell já mudou; o JWM pega na próxima sessão"
-    imprimir(f"<secondary>{quem}; JBar e JDesk só na próxima sessão."
+    imprimir(f"<secondary>{quem}; a JBar e o painel central acompanham sozinhos; JDesk só na próxima sessão."
              " Se tiver</secondary> <arg>export JTHEME=...</arg> <secondary>no ~/.bashrc, remova.</secondary>")
     return 0
 

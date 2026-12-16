@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import font
 
 IS_WINDOWS = sys.platform.startswith("win")
@@ -59,6 +60,47 @@ except Exception as _exc:  # inclui ImportError de dependências do jpopup
     print(f"JBar: painel indisponível ({_exc!r})", file=sys.stderr)
 BAR_BG = DESK_BG   # o "vazio" entre as pílulas tem a cor do fundo do JDesk: parece transparente
 HOVER = PILL_HOVER
+
+_CORES_TEMA = ("DESK_BG", "PILL_BG", "PILL_HOVER", "LINE", "FG", "DIM", "DARK", "ON_ACCENT", "FOCUS", "MODE",
+               "GREEN", "BLUE", "CYAN", "RED", "YELLOW")
+
+
+def recarregar_paleta() -> bool:
+    """Relê o jtheme e atualiza as cores deste módulo e do jpopup (painel central). Devolve True se
+    alguma cor mudou. Só cores: medidas (BAR_H, GAP, fonte) não dependem do tema."""
+    global BAR_BG, HOVER
+    try:
+        import importlib
+        import jtheme as tema
+    except ImportError:
+        return False                      # sem o jtheme.py ao lado vale o Tokyo Night embutido
+    os.environ.pop("JTHEME", None)        # na recarga vale o arquivo do tema (o mesmo que o JWM usa)
+    try:
+        importlib.reload(tema)
+        novas = {n: getattr(tema, n) for n in _CORES_TEMA}
+    except Exception as exc:              # tema quebrado: a barra continua com as cores que já tem
+        print(f"JBar: não recarreguei o tema: {exc!r}", file=sys.stderr)
+        return False
+    g = globals()
+    mudou = any(g[n] != v for n, v in novas.items())
+    g.update(novas)
+    BAR_BG, HOVER = DESK_BG, PILL_HOVER
+    StatusBar.COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
+    if jpopup is not None:
+        try:
+            jpopup.recarregar_paleta()
+        except Exception as exc:
+            print(f"JBar: o painel não recarregou o tema: {exc!r}", file=sys.stderr)
+    return mudou
+
+
+def _tema_mtime():
+    """Quando o arquivo do tema foi gravado (`tema nome` no JShell, `jtheme.py set`); None se não existe."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    try:
+        return os.stat(Path(base) / "jdev" / "theme").st_mtime_ns
+    except OSError:
+        return None
 
 INTERVAL = 1.5  # segundos entre coletas
 VOLUME_STEP = 5  # percentual por movimento do scroll
@@ -605,6 +647,8 @@ class StatusBar(tk.Canvas):
         self.toast = {}           # último estado do JToast (jtoast-state.json)
         self._badge = (0, False, False)   # (não lidas, crítica, não perturbe): o que a pílula do sino mostra
         self.painel = None        # PainelCentral aberto, se houver
+        self._tema_mtime = _tema_mtime()   # arquivo do tema: se mudar, a barra repinta
+        self._tema_rev = None              # contador de recargas que o JWM publica no jwm-state.json
         self.job_toast = None
         self.gato = (jcat.Gato(skin=os.environ.get("JGATO_SKIN", "gatinha").strip().lower())
                      if (jcat and os.environ.get("JGATO", "1").strip() != "0") else None)
@@ -692,9 +736,39 @@ class StatusBar(tk.Canvas):
                 if self.on_estado:
                     self.on_estado(novo)
                 self._render()
+            self._checar_tema()
         except tk.TclError:
             return
         self.job_estado = self.after(250, self.poll_estado)
+
+    # ── tema ao vivo ──
+    def _checar_tema(self):
+        """Repinta quando o tema muda: arquivo do tema regravado ou recarga de cores do JWM (Super+Shift+C)."""
+        mtime, rev = _tema_mtime(), self.estado.get("tema_rev")
+        mudou = mtime != self._tema_mtime
+        self._tema_mtime = mtime
+        if rev is not None:
+            mudou = mudou or (self._tema_rev is not None and rev != self._tema_rev)
+            self._tema_rev = rev
+        if mudou:
+            self.recarregar_tema()
+
+    def recarregar_tema(self):
+        """Relê o tema e repinta a barra sem reiniciar nada. O painel central aberto é fechado: o próximo
+        clique no sino já o abre nas cores novas."""
+        if not recarregar_paleta():
+            return
+        if self.painel is not None:
+            try:
+                self.painel.fechar()
+            except Exception:
+                pass
+            self.painel = None
+        self.configure(bg=BAR_BG)
+        if self.solo:
+            self.winfo_toplevel().configure(bg=BAR_BG)
+        self._sig = None
+        self._render(force=True)
 
     # ── JToast: sino e painel central ──
     def poll_toast(self):
@@ -780,7 +854,8 @@ class StatusBar(tk.Canvas):
             x += selected.measure(t)
         return x
 
-    def _pilula(self, x, y1, y2, segs, bg=PILL_BG, nome=None, dado=None, hover_bg=None):
+    def _pilula(self, x, y1, y2, segs, bg=None, nome=None, dado=None, hover_bg=None):
+        bg = PILL_BG if bg is None else bg      # lido na hora: a cor muda quando o tema muda
         w = self._medir(segs) + 2 * self.PAD
         if nome:
             self._hits.append((x, x + w, nome, dado))
