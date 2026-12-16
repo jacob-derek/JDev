@@ -88,7 +88,7 @@ def recarregar_paleta() -> bool:
     StatusBar.COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
     if jpopup is not None:
         try:
-            jpopup.recarregar_paleta()
+            jpopup.recarregar_paleta(tema)
         except Exception as exc:
             print(f"JBar: o painel não recarregou o tema: {exc!r}", file=sys.stderr)
     return mudou

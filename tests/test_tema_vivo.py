@@ -1,6 +1,7 @@
 """JBar e painel central acompanham a troca de tema sem reiniciar a sessão (tkinter de mentira, sem tela)."""
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import os
@@ -119,6 +120,19 @@ class TestPaleta(Base):
             self.assertEqual(jpopup.BAR_BG, novo["bg_deep"])
             self.assertEqual(jpopup.COR_GATO_CINZA["B"], JBar.FG)
         self.assertEqual(JBar.StatusBar.COR_GATO["B"], JBar.FG)
+
+    def test_jpopup_acompanha_mesmo_com_o_jtheme_trocado_no_meio(self):
+        """Outro teste pode ter recolocado o módulo jtheme em sys.modules: a JBar passa o dela pro painel."""
+        jpopup = JBar.jpopup
+        if jpopup is None:
+            self.skipTest("jpopup não importou neste ambiente")
+        outro = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
+            "jtheme", Path(jtheme.__file__)))
+        outro.__spec__.loader.exec_module(outro)
+        with mock.patch.dict(sys.modules, {"jtheme": outro}), mock.patch.object(jpopup, "jtheme", jtheme):
+            self.grava("gruvbox")
+            JBar.recarregar_paleta()
+            self.assertEqual(jpopup.PILL_BG, outro.THEMES["gruvbox"]["bg_alt"])
 
     def test_sem_mudanca_devolve_false(self):
         self.grava("gruvbox")

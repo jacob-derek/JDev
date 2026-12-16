@@ -338,9 +338,12 @@ _NOMES_COR = (("BAR_BG", "DESK_BG"), ("PILL_BG", "PILL_BG"), ("PILL_HOVER", "PIL
               ("ON_ACCENT", "ON_ACCENT"))
 
 
-def recarregar_paleta():
-    """Relê as cores do jtheme (já recarregado pela JBar). Popups abertos DEPOIS disto saem no tema novo."""
-    global COR_GATO_CINZA
+def recarregar_paleta(tema=None):
+    """Relê as cores do jtheme (já recarregado pela JBar, que passa o módulo em `tema`: assim os dois
+    olham o mesmo objeto). Popups abertos DEPOIS disto saem no tema novo."""
+    global COR_GATO_CINZA, jtheme
+    if tema is not None:
+        jtheme = tema
     if jtheme is None:
         return
     g = globals()
