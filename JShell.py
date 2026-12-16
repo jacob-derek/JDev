@@ -26,6 +26,11 @@ try:  # canal de mensagens do JDesk (opcional)
 except ImportError:
     jipc = None
 
+try:  # brilho dos monitores via xrandr (opcional)
+    import jbrilho
+except ImportError:
+    jbrilho = None
+
 try:  # motor bash (opcional): sem ele o JShell continua funcionando como antes
     import jbash
 except ImportError:
@@ -1631,6 +1636,36 @@ def cmd_tema(args):
     quem = "JShell e JWM já mudaram" if _recarregar_jwm() else "JShell já mudou; o JWM pega na próxima sessão"
     imprimir(f"<secondary>{quem}; a JBar e o painel central acompanham sozinhos; JDesk só na próxima sessão."
              " Se tiver</secondary> <arg>export JTHEME=...</arg> <secondary>no ~/.bashrc, remova.</secondary>")
+    return 0
+
+
+@comando("brilho", "[valor|+n|-n] [saída]", "Mostra ou ajusta o brilho do monitor (xrandr): 70, +10, -10, max, min",
+         "JShell", aliases=("brightness",))
+def cmd_brilho(args):
+    if jbrilho is None:
+        return erro("<command>jbrilho.py</command> não encontrado ao lado do JShell.")
+    saidas = jbrilho.listar()
+    if not saidas:
+        return erro("Nenhum monitor ligado (ou o <command>xrandr</command> não está instalado).")
+    if not args:
+        for s in saidas:
+            imprimir(f"  <command>{esc(s.nome):<8}</command> <info>{s.brilho}%</info>")
+        imprimir("<secondary>Ajuste com</secondary> <command>brilho</command> <arg>70</arg>"
+                 " <secondary>(ou</secondary> <arg>+10</arg><secondary>,</secondary> <arg>-10</arg><secondary>)</secondary>")
+        return 0
+    if len(args) > 1:
+        alvo = next((s for s in saidas if s.nome == args[1]), None)
+        if alvo is None:
+            return erro(f"Saída desconhecida: <arg>{esc(args[1])}</arg>. "
+                        f"<secondary>Ligadas: {esc(', '.join(s.nome for s in saidas))}</secondary>")
+    else:
+        alvo = next((s for s in saidas if s.primaria), saidas[0])
+    v = jbrilho.interpretar_valor(args[0], alvo.brilho)
+    if v is None:
+        return erro(f"Valor inválido: <arg>{esc(args[0])}</arg>. <secondary>Use 70, +10, -10, max ou min.</secondary>")
+    if not jbrilho.aplicar(alvo.nome, v):
+        return erro(f"O xrandr recusou o brilho em <arg>{esc(alvo.nome)}</arg>.")
+    ok(f"Brilho de <info>{esc(alvo.nome)}</info>: {v}%")
     return 0
 
 

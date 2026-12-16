@@ -42,6 +42,11 @@ if [ -f "$HERE/jwm-layout" ]; then
         printf '%s %s\n' "$(date '+%F %T')" "jwm-layout falhou" >> "$LOG" 2>/dev/null || true
 fi
 
+# Brilho dos monitores (gravado por `brilho`): reaplica depois do layout, que pode zerar o xrandr.
+if [ -f "$HERE/jbrilho.py" ]; then
+    python3 "$HERE/jbrilho.py" restaurar >> "$LOG" 2>&1 || true
+fi
+
 # Compositor leve (sem sombras, blur ou animações de janela).
 PICOM_CONF=${XDG_CONFIG_HOME:-$HOME/.config}/picom/picom.conf
 if ! command -v picom >/dev/null 2>&1; then
