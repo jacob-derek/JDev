@@ -69,6 +69,11 @@ try:
 except ImportError:
     jipc = None
 
+try:
+    import jrandr
+except ImportError:
+    jrandr = None
+
 C = 56                      # célula (largura dos braços do L)
 MAX_PROGRAMAS = 8
 ATRASO_FECHAR = 0.7
@@ -137,6 +142,7 @@ def faixas(x0, y0, x1, y1, r=18):
 # ── X11 (uma conexão só; sem python-xlib o dock mostra o canto e os programas, sem foco) ──
 class X11:
     def __init__(self):
+        self._atoms, self._randr_base, self._barra, self._barra_t = set(), None, None, 0.0
         try:
             from Xlib import X, display, protocol
             self.X, self.protocol = X, protocol
@@ -198,16 +204,59 @@ class X11:
         except Exception:
             return wid
 
-    def topo_da_barra(self):
-        """y do alto da JBar, se ela estiver na tela (ela não reserva espaço no _NET_WORKAREA)."""
+    def escutar(self):
+        """Assina os avisos da raiz (propriedades EWMH + RandR): o estado só é relido quando algo muda."""
+        if not self.d:
+            return
         try:
-            for w in self.raiz.query_tree().children:
-                filhos = [w, *w.query_tree().children]
-                if any((f.get_wm_name() or "") == "JBar" for f in filhos) \
-                        and w.get_attributes().map_state == self.X.IsViewable:
-                    return w.get_geometry().y
+            self.raiz.change_attributes(event_mask=self.X.PropertyChangeMask)
+            self._atoms = {self.d.intern_atom(n) for n in (
+                "_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_CLIENT_LIST",
+                "_NET_ACTIVE_WINDOW", "_NET_WORKAREA")}
+            if jrandr and self.d.has_extension("RANDR"):
+                self._randr_base = self.d.query_extension("RANDR").first_event
+                self.raiz.xrandr_select_input(jrandr.EVENTOS)
+            self.d.flush()
+        except Exception as exc:
+            print(f"JDock: sem eventos da raiz ({exc!r}); só a releitura periódica", file=sys.stderr)
+
+    def mudou(self):
+        """(estado_mudou, monitor_mudou). Só esvazia a fila de eventos (sem ir ao servidor)."""
+        if not self.d:
+            return False, False
+        estado = monitor = False
+        try:
+            while self.d.pending_events():
+                ev = self.d.next_event()
+                if ev.type == self.X.PropertyNotify and ev.atom in self._atoms:
+                    estado = True
+                elif self._randr_base is not None and ev.type in (self._randr_base, self._randr_base + 1):
+                    monitor = True
         except Exception:
-            pass
+            estado = True
+        return estado, monitor
+
+    def monitor_primario(self):
+        """(x, y, w, h) do monitor primário do RandR (sem primário, o mais à esquerda), ou None."""
+        if not (self.d and jrandr and self._randr_base is not None):
+            return None
+        dados = jrandr.monitores(self.d, self.raiz)
+        return (dados[1] or min(dados[0])) if dados and dados[0] else None
+
+    def topo_da_barra(self):
+        """y do alto da JBar, se ela estiver na tela (ela não reserva espaço no _NET_WORKAREA).
+        O id da janela fica em cache: varrer a árvore inteira da raiz a cada consulta era caro."""
+        try:
+            if self._barra is None and time.monotonic() - self._barra_t > 5.0:
+                self._barra_t = time.monotonic()
+                for w in self.raiz.query_tree().children:
+                    if any((f.get_wm_name() or "") == "JBar" for f in [w, *w.query_tree().children]):
+                        self._barra = w
+                        break
+            if self._barra is not None and self._barra.get_attributes().map_state == self.X.IsViewable:
+                return self._barra.get_geometry().y
+        except Exception:
+            self._barra = None
         return None
 
     def recortar(self, wid, rets) -> bool:
@@ -301,12 +350,14 @@ class JDock:
     def __init__(self, root, sempre_visivel=False, gato=True):
         self.root, self.sempre_visivel = root, sempre_visivel
         self.x11 = X11()
+        self.x11.escutar()
         self.ws, self.n_ws, self.janelas, self.cheia, self.fim_area = self.x11.estado()
         self.programas, self._lidos, self._lendo = [], [], False
         self.p = 1.0 if sempre_visivel else 0.0          # 0 = só o canto, 1 = L aberto
         self.fora_desde = None
         self.hover = None
         self.escondido = False
+        self._lido_em, self._monitor_em = 0.0, None
         self.tema_mtime = _tema_mtime()
         self.gato = None
         if gato and jcat:
@@ -315,8 +366,7 @@ class JDock:
         self._ultimo = time.monotonic()
         self._forma = self._cena = None
 
-        mon = monitor_sob_ponteiro(root) or (0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
-        self.mx, self.my, self.mw, self.mh = mon
+        self.mx, self.my, self.mw, self.mh = self._monitor()
         self.w = C * (1 + MAX_PROGRAMAS)
         self.h = C * 10
         root.title("JDock")
@@ -338,6 +388,11 @@ class JDock:
         self._poll_estado()
         self._poll_programas()
         self._poll_tema()
+
+    def _monitor(self):
+        """O dock mora no monitor PRIMÁRIO do RandR (mesmo critério do JWM para o JDesk), não no do mouse."""
+        return (self.x11.monitor_primario() or monitor_sob_ponteiro(self.root)
+                or (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()))
 
     def _posicionar(self):
         fundo = self.my + self.mh
@@ -492,6 +547,24 @@ class JDock:
         self.root.after(33 if self.p > 0 else 250, self._tick)
 
     def _poll_estado(self):
+        """Barato por padrão: só esvazia a fila de eventos do X (nenhuma ida ao servidor). O estado inteiro
+        (várias consultas por janela) é relido quando a raiz avisa de mudança, ou a cada 2 s por segurança."""
+        agora = time.monotonic()
+        sujo, monitor = self.x11.mudou()
+        if monitor:
+            self._monitor_em = agora + 0.5               # debounce: o monitor oscila ao ligar
+        if self._monitor_em and agora >= self._monitor_em:
+            self._monitor_em = None
+            mon = self._monitor()
+            if mon != (self.mx, self.my, self.mw, self.mh):
+                self.mx, self.my, self.mw, self.mh = mon
+                sujo = True
+        if sujo or agora - self._lido_em > 2.0:
+            self._lido_em = agora
+            self._ler_estado()
+        self.root.after(150, self._poll_estado)
+
+    def _ler_estado(self):
         self.ws, self.n_ws, self.janelas, self.cheia, self.fim_area = self.x11.estado()
         if self.cheia != self.escondido:
             self.escondido = self.cheia
@@ -499,9 +572,7 @@ class JDock:
             self.root.withdraw() if self.cheia else self.root.deiconify()
         if not self.cheia:
             self._posicionar()
-        # Sem lift() repetido: levantar a janela a cada consulta forcava
-        # o Xorg a reorganizar/redesenhar e solucava a tela inteira.
-        self.root.after(1000, self._poll_estado)
+        # Sem lift() aqui: quem mantém o dock no topo é o JWM (_subir_docks), só quando a pilha muda.
 
     def _poll_programas(self):
         """quem() roda fora da thread do Tk: barramento lento nunca congela o dock."""

@@ -38,6 +38,10 @@ except ImportError as exc:
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
 from jtile import Arvore, vizinho  # noqa: E402  (mosaico em árvore)
+try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
+    import jrandr  # noqa: E402
+except ImportError:
+    jrandr = None
 try:  # paleta compartilhada (opcional): sem o jtheme.py ao lado vale o Tokyo Night embutido
     import jtheme as _T  # noqa: E402
 except ImportError:
@@ -98,7 +102,8 @@ RATIO_STEP = 0.04
 WEIGHT_STEP = 0.12
 MOVE_STEP = 10
 RESIZE_STEP = 20
-HOTPLUG_POLL = 86400.0  # consulta de monitor desligada: xrandr custa 158ms e soluça a tela
+CHECK_FILHOS = 2.0      # JDesk/JBar morreram? (Popen.poll é só um waitpid: custo desprezível)
+RANDR_DEBOUNCE = 0.4    # espera os eventos RandR assentarem (o monitor oscila ao ligar) antes de reagir
 LAYOUT_SCRIPT = APP_DIR / "jwm-layout"
 # Padrão: foco por teclado/clique, nunca só por passar o ponteiro.
 # Para reativar o comportamento antigo: JWM_FOCUS_FOLLOWS_MOUSE=1.
@@ -164,7 +169,6 @@ class JWM:
         self.active_monitor = 0
         self.desk_monitor = 0   # índice do monitor primário: onde mora o JDesk
         self._outputs_sig: Optional[tuple] = None
-        self._pending_sig: Optional[tuple] = None
         self._layout_proc: Optional[subprocess.Popen] = None
         self.clients: dict[int, Client] = {}
         self.workspaces = [Workspace() for _ in range(4)]
@@ -208,7 +212,11 @@ class JWM:
         self.tema_rev = 0                      # sobe a cada recarga de cores; a JBar repinta quando muda
         self._ultimo_aviso = 0.0
         self._sig_r: Optional[int] = None
+        self.docks: set[int] = set()                 # janelas DOCK override-redirect (JDock): ficam no topo
+        self._randr_base: Optional[int] = None       # 1º evento da extensão RandR (None = sem RandR)
+        self._monitores_em: Optional[float] = None   # quando reler os monitores (debounce dos eventos)
         self._claim_root()
+        self._setup_randr()
         self._setup_ewmh()
         self._grab_keys()
         self._refresh_size()
@@ -245,6 +253,20 @@ class JWM:
             print("JWM: outro window manager já controla este display X11.", file=sys.stderr)
             print("Saia do Sway/Cinnamon/outro WM ou teste numa sessão Xorg/Xephyr separada.", file=sys.stderr)
             raise SystemExit(1) from exc
+
+    def _setup_randr(self) -> None:
+        """Monitor ligado/desligado/reconfigurado chega como evento no socket do X: zero polling."""
+        if jrandr is None:
+            log.warning("jrandr.py não encontrado: sem detecção automática de monitores")
+            return
+        try:
+            if not self.dpy.has_extension("RANDR"):
+                return
+            self._randr_base = self.dpy.query_extension("RANDR").first_event
+            self.root.xrandr_select_input(jrandr.EVENTOS)
+        except Exception:
+            self._randr_base = None
+            log.warning("RandR indisponível: sem detecção automática de monitores", exc_info=True)
 
     def _setup_ewmh(self) -> None:
         self.wm_check = self.root.create_window(0, 0, 1, 1, 0, X.CopyFromParent, X.InputOutput)
@@ -332,10 +354,11 @@ class JWM:
         except Exception:
             pass
 
-    def _refresh_monitors(self) -> None:
-        """Lê os retângulos físicos do xrandr; fallback para o desktop X11 inteiro.
-
-        O monitor "primário" do xrandr é onde o JDesk fica; sem primário, o mais à esquerda."""
+    def _ler_monitores(self) -> tuple[list[tuple[int, int, int, int]], Optional[tuple[int, int, int, int]]]:
+        """(retângulos, primário). RandR direto (sem subprocess, sem re-sondar saídas); `xrandr` só sem RandR."""
+        dados = jrandr.monitores(self.dpy, self.root) if jrandr and self._randr_base is not None else None
+        if dados and dados[0]:
+            return list(dados[0]), dados[1]
         found: list[tuple[int, int, int, int]] = []
         primary: Optional[tuple[int, int, int, int]] = None
         try:
@@ -360,6 +383,13 @@ class JWM:
                         primary = rect
         except (OSError, subprocess.SubprocessError):
             log.debug("Não foi possível consultar os monitores com xrandr", exc_info=True)
+        return found, primary
+
+    def _refresh_monitors(self) -> None:
+        """Lê os retângulos físicos; fallback para o desktop X11 inteiro.
+
+        O monitor "primário" é onde o JDesk fica; sem primário, o mais à esquerda."""
+        found, primary = self._ler_monitores()
         if not found:
             found = [(0, 0, self.width, self.height)]
         self.monitors = sorted(found, key=lambda r: (r[0], r[1]))
@@ -371,6 +401,9 @@ class JWM:
 
     def _connected_signature(self) -> Optional[tuple]:
         """Nomes das saídas com monitor conectado (para detectar ligar/desligar)."""
+        dados = jrandr.monitores(self.dpy, self.root) if jrandr and self._randr_base is not None else None
+        if dados is not None:
+            return dados[2]
         try:
             result = subprocess.run(["xrandr", "--query"], capture_output=True, text=True,
                                     timeout=1.5, check=False)
@@ -392,34 +425,30 @@ class JWM:
             self.desktop_id = None
 
     def _poll_outputs(self) -> None:
-        """Ligou/desligou um monitor? Reaplica o layout (jwm-layout) e reorganiza as janelas."""
+        """Chamado quando chega evento RandR (já com debounce) e, enquanto o jwm-layout roda, a cada 0.3 s."""
         proc = self._layout_proc
         if proc is not None:
             if proc.poll() is None:
                 return
             self._layout_proc = None
             self._outputs_sig = self._connected_signature()
-            self._pending_sig = None
+            self._monitores_em = None      # os eventos do próprio layout já foram absorvidos aqui
             self._after_layout()
             return
         sig = self._connected_signature()
-        if sig is None or not LAYOUT_SCRIPT.is_file():
+        if sig is None:
             return
-        if self._outputs_sig is None or sig == self._outputs_sig:
-            self._outputs_sig, self._pending_sig = (self._outputs_sig or sig), None
+        antes, self._outputs_sig = self._outputs_sig, sig
+        if antes is None or sig == antes or not LAYOUT_SCRIPT.is_file():
+            self._after_layout()           # mesmas saídas: só mudou modo/posição
             return
-        if sig != self._pending_sig:  # exige duas leituras iguais: o monitor oscila ao ligar
-            self._pending_sig = sig
-            return
-        log.info("Monitores mudaram: %s -> %s; reaplicando layout", self._outputs_sig, sig)
+        log.info("Monitores mudaram: %s -> %s; reaplicando layout", antes, sig)
         try:
             self._layout_proc = subprocess.Popen(
                 ["sh", str(LAYOUT_SCRIPT)], stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             log.exception("Não foi possível executar %s", LAYOUT_SCRIPT)
-            self._outputs_sig = sig
-            self._pending_sig = None
 
     def _after_layout(self) -> None:
         self._refresh_size()
@@ -525,6 +554,8 @@ class JWM:
                 attrs = win.get_attributes()
                 if attrs.map_state != X.IsUnmapped and not attrs.override_redirect:
                     self.manage(win, already_mapped=True)
+                elif attrs.override_redirect and attrs.map_state != X.IsUnmapped:
+                    self._ver_dock(win)
         except Exception:
             log.exception("Falha ao examinar janelas que já existiam")
 
@@ -807,6 +838,30 @@ class JWM:
         except error.BadWindow:
             pass
 
+    def _ver_dock(self, win) -> None:
+        """Dock override-redirect (JDock) não é gerenciado, mas precisa ficar acima das janelas que
+        o arrange() levanta. Reconhece pelo _NET_WM_WINDOW_TYPE_DOCK (ou pelo título) na janela ou nos filhos."""
+        try:
+            for w in (win, *win.query_tree().children):
+                if self.a["_NET_WM_WINDOW_TYPE_DOCK"] in self._window_types(w) or self._title(w) == "JDock":
+                    self.docks.add(win.id)
+                    self._subir_docks()
+                    return
+        except error.BadWindow:
+            pass
+
+    def _subir_docks(self) -> None:
+        """Docks no topo da pilha, mas só se já não estiverem lá: levantar à toa faz o Xorg redesenhar."""
+        if not self.docks:
+            return
+        try:
+            filhos = self.root.query_tree().children
+            topo = {w.id for w in filhos[-len(self.docks):]}
+            for wid in self.docks - topo:
+                self.dpy.create_resource_object("window", wid).configure(stack_mode=X.Above)
+        except error.BadWindow:
+            pass
+
     def _lower_desktop(self) -> None:
         if self.desktop_id:
             try:
@@ -950,6 +1005,7 @@ class JWM:
         except error.BadWindow:
             pass
         self._lower_desktop()
+        self._subir_docks()
         self._update_client_list()
         self.dpy.flush()
 
@@ -1076,6 +1132,7 @@ class JWM:
             # elevada aqui poderia ficar por cima de um diálogo flutuante.
             if c.floating:
                 c.window.configure(stack_mode=X.Above)
+                self._subir_docks()
             self.root.change_property(self.a["_NET_ACTIVE_WINDOW"], Xatom_window(), 32, [wid])
             if old is not None:
                 self._set_border(old)
@@ -1596,11 +1653,17 @@ class JWM:
         self.arrange()
 
     def _handle(self, ev) -> None:
-        if ev.type == X.MapRequest:
+        if self._randr_base is not None and ev.type in (self._randr_base, self._randr_base + 1):
+            if self._layout_proc is None:      # (rajada de eventos: o prazo só é empurrado, nunca multiplicado)
+                self._monitores_em = time.monotonic() + RANDR_DEBOUNCE
+        elif ev.type == X.MapNotify and ev.override:
+            self._ver_dock(ev.window)
+        elif ev.type == X.MapRequest:
             self.manage(ev.window)
         elif ev.type == X.ConfigureRequest:
             self._configure_request(ev)
         elif ev.type == X.DestroyNotify:
+            self.docks.discard(ev.window.id)
             self.remove(ev.window.id)
         elif ev.type == X.UnmapNotify:
             wid = ev.window.id
@@ -1650,7 +1713,7 @@ class JWM:
         """Dorme em select() até chegar evento do X (ou até a próxima checagem de monitores):
         o WM parado não gasta CPU, e um erro num evento não derruba a sessão."""
         fd = self.dpy.fileno()
-        next_poll = time.monotonic() + HOTPLUG_POLL
+        next_filhos = time.monotonic() + CHECK_FILHOS
         # SIGUSR1 (ex.: `tema` do JShell) = recarregar cores. O pipe acorda o select na hora.
         self._sig_r, sig_w = os.pipe()
         os.set_blocking(self._sig_r, False)
@@ -1658,6 +1721,8 @@ class JWM:
         try:
             signal.set_wakeup_fd(sig_w)
             signal.signal(signal.SIGUSR1, lambda *_: setattr(self, "_pedir_recarga", True))
+            # SIGUSR2 = reler monitores já (o VGA não tem hotplug: plugou/desplugou, `pkill -USR2 -f JWM.py`)
+            signal.signal(signal.SIGUSR2, lambda *_: setattr(self, "_monitores_em", time.monotonic()))
         except (ValueError, OSError):
             log.warning("Sem SIGUSR1: a recarga de cores só funciona pelo atalho")
         try:
@@ -1678,17 +1743,27 @@ class JWM:
                     self.recarregar_cores()
                 self._tick_recarga()
                 now = time.monotonic()
-                if now >= next_poll:
+                if now >= next_filhos:
                     try:
-                        self._poll_outputs()
                         self._check_solo_bar()
                         self._check_desktop()
                     except Exception:
-                        log.exception("Erro ao checar monitores (ignorado)")
-                    next_poll = time.monotonic() + (0.3 if self._layout_proc else HOTPLUG_POLL)
-                    continue
-                espera = 0.016 if (self._anim or self._recarga) else max(0.01, next_poll - now)
-                lidos, _, _ = select.select([fd, self._sig_r], [], [], min(espera, max(0.01, next_poll - now)))
+                        log.exception("Erro ao checar processos filhos (ignorado)")
+                    next_filhos = now + CHECK_FILHOS
+                if self._layout_proc is not None or (self._monitores_em is not None and now >= self._monitores_em):
+                    self._monitores_em = None
+                    try:
+                        self._poll_outputs()
+                    except Exception:
+                        log.exception("Erro ao tratar mudança de monitores (ignorado)")
+                prazos = [next_filhos - now]
+                if self._monitores_em is not None:
+                    prazos.append(self._monitores_em - now)
+                if self._layout_proc is not None:
+                    prazos.append(0.3)
+                if self._anim or self._recarga:
+                    prazos.append(0.016)
+                lidos, _, _ = select.select([fd, self._sig_r], [], [], max(0.01, min(prazos)))
                 if self._sig_r in lidos:
                     try:
                         os.read(self._sig_r, 256)

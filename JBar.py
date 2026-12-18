@@ -585,6 +585,82 @@ def escolher_direita(larguras, livre, prioridade=PRIORIDADE_DIREITA):
     return mantidos
 
 
+def largura_esquerda(ws_w, n_icones, icone_w):
+    """Largura da pílula da esquerda (workspaces + ícones); 0 se não há nada para mostrar."""
+    if not n_icones:
+        return ws_w
+    return ws_w + n_icones * icone_w + (0 if ws_w else 8)
+
+
+def orcamento_barra(W, gap, cw, direita_ini, ws_w, modos_w, icone_w, n_icones):
+    """Divide o espaço da barra. O relógio manda: fica no centro e só desliza para a esquerda se a
+    direita apertar. A esquerda cede: primeiro somem ícones, depois as pílulas de modo; os
+    workspaces ficam sempre. Devolve (x do relógio, ícones que cabem, modos que cabem)."""
+    cx = max(gap, min((W - cw) // 2, direita_ini - gap - cw))
+    livre = cx - 2 * gap
+    usado, n_mod = ws_w, 0
+    for w in modos_w:
+        extra = w + (gap if usado else 0)
+        if usado + extra > livre:
+            break
+        usado += extra
+        n_mod += 1
+    reserva = (gap + 8 if (not ws_w and n_mod) else 8 if not ws_w else 0)
+    n = max(0, min(n_icones, int((livre - usado - reserva) // icone_w)))
+    return cx, n, n_mod
+
+
+def faixas_capsula(x1, y1, x2, y2):
+    """Cápsula como linhas de 1 px (x, y, largura, altura), para a extensão SHAPE."""
+    x1, y1, x2, y2 = (int(round(v)) for v in (x1, y1, x2, y2))
+    h = y2 - y1
+    r = h / 2
+    saida = []
+    for j in range(h):
+        dy = abs(j + 0.5 - r)
+        inset = int(r - math.sqrt(max(0.0, r * r - dy * dy)))
+        if x2 - x1 - 2 * inset > 0:
+            saida.append((x1 + inset, y1 + j, x2 - x1 - 2 * inset, 1))
+    return saida
+
+
+class RecorteX:
+    """Deixa transparente tudo o que está fora das pílulas (SHAPE na janela da barra solta)."""
+
+    def __init__(self, root):
+        self.root, self.d, self.ultimo, self.morto, self.avisou = root, None, None, False, False
+
+    def aplicar(self, rects):
+        self.ultimo = rects
+        self.enviar()
+
+    def enviar(self):
+        if self.morto or not self.ultimo:
+            return
+        try:
+            from Xlib import X, display
+            from Xlib.ext import shape
+            if self.d is None:
+                self.d = display.Display()
+                self.d.set_error_handler(lambda *a: None)
+                if not self.d.has_extension("SHAPE"):
+                    raise RuntimeError("servidor X sem SHAPE")
+            w = self.d.create_resource_object("window", self.root.winfo_id())
+            while True:                                  # o invólucro que o Tk cria, filho da raiz
+                pai = w.query_tree().parent
+                if not pai or pai.id == self.d.screen().root.id:
+                    break
+                w = pai
+            w.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0, self.ultimo)
+            self.d.flush()
+        except Exception as exc:
+            if not self.avisou:
+                self.avisou = True
+                print(f"JBar: sem recorte transparente ({exc!r})", file=sys.stderr)
+            if isinstance(exc, (ImportError, RuntimeError)):
+                self.morto = True
+
+
 def pct_txt(v):
     return "--" if v is None else f"{v:.0f}%"
 
@@ -626,7 +702,7 @@ class StatusBar(tk.Canvas):
         self.font_bold = self.font.copy()
         self.font_bold.configure(weight="bold")
         self.clock_font = self.font.copy()
-        self.clock_font.configure(size=round(BAR_FONT * 1.2))
+        self.clock_font.configure(size=-round(PILL_H * 0.70))
         self.clock_font_bold = self.clock_font.copy()
         self.clock_font_bold.configure(weight="bold")
         self.n_ws = n_ws
@@ -662,6 +738,9 @@ class StatusBar(tk.Canvas):
         self._livre = None        # (x1, x2): o maior espaço vazio da barra, onde a gata passeia
         self._gato_box = None
         self._gato_t = time.monotonic()
+        self._formas, self._formas_gato = [], []   # o que não é cápsula/gatinha fica transparente
+        self._forma_pub = None
+        self.on_forma = None
         self.bind("<Configure>", lambda e: self._render(force=True))
         self.bind("<Motion>", self._on_motion)
         self.bind("<Leave>", lambda e: self._set_hover(None))
@@ -851,6 +930,7 @@ class StatusBar(tk.Canvas):
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
         self.create_polygon(pts, smooth=True, fill=cor, outline="")
+        self._formas.append((x1, y1, x2, y2))
 
     def _texto(self, x, cy, segs, clock=False):
         regular, bold_font = ((self.clock_font, self.clock_font_bold) if clock else (self.font, self.font_bold))
@@ -928,15 +1008,30 @@ class StatusBar(tk.Canvas):
 
         self.delete("all")
         self._hits = []
+        self._formas = []
         y1 = (self.HEIGHT - PILL_H) // 2
         y2 = y1 + PILL_H
         cy = (y1 + y2) / 2
 
-        # ── esquerda: workspaces (+ modos) ──
+        # ── esquerda: UMA pílula com workspaces + ícones; depois os modos ──
+        modos = []
+        if modo_wm:
+            modos.append(([(f" {modo_wm.upper()} ", DARK, True)], MODE))
+        if self.modo:
+            modos.append(([(f" {self.modo} ", DARK, True)], YELLOW))
+        if split:
+            modos.append(([("split ", DIM, False), (split, YELLOW, True)], None))
+        lista = janelas or []
+        soma = sum(self._medir(sg) + 2 * self.PAD for _k, sg in right)
+        direita_ini = W - GAP - soma - (len(right) - 1) * GAP if right else W
+        cx, n_ic, n_mod = orcamento_barra(W, GAP, cw, direita_ini, wsw,
+                                          [self._medir(s) + 2 * self.PAD for s, _b in modos],
+                                          self.ICON_W, len(lista))
         x = GAP
-        if wsw:
-            self._capsula(x, x + wsw, y1, y2, PILL_BG)
-            for i in range(self.n_ws):
+        pw = largura_esquerda(wsw, n_ic, self.ICON_W)
+        if pw:
+            self._capsula(x, x + pw, y1, y2, PILL_BG)
+            for i in range(self.n_ws if wsw else 0):
                 tx1 = x + 4 + i * self.TAB_W
                 tx2 = tx1 + self.TAB_W
                 if i == self.current:
@@ -949,17 +1044,18 @@ class StatusBar(tk.Canvas):
                     cor = FG if i in self.created else DIM
                 self.create_text((tx1 + tx2) / 2, cy, text=str(i + 1), fill=cor, font=self.font_bold)
                 self._hits.append((tx1, tx2, "tab", i))
-            x += wsw + GAP
-
-        def cabe(segs):      # a pílula só entra se ainda sobra lugar para o relógio (ele tem prioridade)
-            return x + self._medir(segs) + 2 * self.PAD + GAP + cw + GAP <= W - larg_dir
-
-        if modo_wm and cabe([(f" {modo_wm.upper()} ", DARK, True)]):
-            x += self._pilula(x, y1, y2, [(f" {modo_wm.upper()} ", DARK, True)], bg=MODE) + GAP
-        if self.modo and cabe([(f" {self.modo} ", DARK, True)]):
-            x += self._pilula(x, y1, y2, [(f" {self.modo} ", DARK, True)], bg=YELLOW) + GAP
-        if split and cabe([("split ", DIM, False), (split, YELLOW, True)]):
-            x += self._pilula(x, y1, y2, [("split ", DIM, False), (split, YELLOW, True)]) + GAP
+            ix0 = x + (wsw - 4 if wsw else 4)
+            for i, (wid, klass, ativa, tit) in enumerate(lista[:n_ic]):
+                ix = ix0 + i * self.ICON_W
+                if ativa or self._hover == ("app", wid):
+                    self._capsula(ix + 1, ix + self.ICON_W - 1, y1 + 3, y2 - 3, PILL_HOVER)
+                self._icone(ix + self.ICON_W / 2, cy - 1, klass, tit)
+                if ativa:
+                    self.create_rectangle(ix + 7, y2 - 6, ix + self.ICON_W - 7, y2 - 4, fill=FOCUS, outline="")
+                self._hits.append((ix, ix + self.ICON_W, "app", wid))
+            x += pw + GAP
+        for segs, bg in modos[:n_mod]:
+            x += self._pilula(x, y1, y2, segs, bg=bg) + GAP
         esquerda_fim = x
 
         # ── direita: métricas, da ponta para dentro ──
@@ -981,39 +1077,18 @@ class StatusBar(tk.Canvas):
             x -= GAP
         direita_ini = x + GAP
 
-        # ── centro: relógio ──
-        cx = max(esquerda_fim, min((W - cw) // 2, direita_ini - GAP - cw))   # centrado; se apertar, desliza
-        if cx >= esquerda_fim and cx + cw <= direita_ini - GAP:
-            self._hits.append((cx, cx + cw, "clock", None))
-            self._capsula(cx, cx + cw, y1, y2, PILL_HOVER if self._hover == ("clock", None) else PILL_BG)
-            self._texto(cx + self.PAD, cy, clock, clock=True)
-            relogio_ini = cx
-        else:
-            relogio_ini = direita_ini
+        # ── centro: relógio (nunca espremido: a esquerda é que cede) ──
+        self._hits.append((cx, cx + cw, "clock", None))
+        self._capsula(cx, cx + cw, y1, y2, PILL_HOVER if self._hover == ("clock", None) else PILL_BG)
+        self._texto(cx + self.PAD, cy, clock, clock=True)
+        relogio_ini = cx
 
-        # ── título da janela ativa: entre os modos e o relógio ──
+        # ── sem python-xlib (janelas None): título da janela ativa entre os modos e o relógio ──
         if titulo:
             disp = relogio_ini - GAP - esquerda_fim - 2 * self.PAD
             txt = self._elidir(titulo, disp)
             if txt and disp > 40:
                 esquerda_fim += self._pilula(esquerda_fim, y1, y2, [(txt, FG, False)]) + GAP
-
-        # ── ícones dos programas abertos (no lugar do nome da janela) ──
-        if janelas:
-            cabem = max(0, int((relogio_ini - GAP - esquerda_fim - 8) // self.ICON_W))
-            if cabem:
-                shown = janelas[:cabem]
-                pw = len(shown) * self.ICON_W + 8
-                self._capsula(esquerda_fim, esquerda_fim + pw, y1, y2, PILL_BG)
-                for i, (wid, klass, ativa, titulo) in enumerate(shown):
-                    ix = esquerda_fim + 4 + i * self.ICON_W
-                    if ativa or self._hover == ("app", wid):
-                        self._capsula(ix + 1, ix + self.ICON_W - 1, y1 + 3, y2 - 3, PILL_HOVER)
-                    self._icone(ix + self.ICON_W / 2, cy - 1, klass, titulo)
-                    if ativa:
-                        self.create_rectangle(ix + 7, y2 - 6, ix + self.ICON_W - 7, y2 - 4, fill=FOCUS, outline="")
-                    self._hits.append((ix, ix + self.ICON_W, "app", wid))
-                esquerda_fim += pw + GAP
 
         # ── espaço vazio (para a gata): antes e depois do relógio; fica com o maior ──
         vazios = [(esquerda_fim + GAP, relogio_ini - GAP)]
@@ -1083,7 +1158,18 @@ class StatusBar(tk.Canvas):
     COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
 
     def _desenhar_gato(self):
+        self._pintar_gato()
+        self._publicar_forma()
+
+    def _publicar_forma(self):
+        rects = [f for c in self._formas for f in faixas_capsula(*c)] + self._formas_gato
+        if rects != self._forma_pub and self.on_forma and rects:
+            self._forma_pub = rects
+            self.on_forma(rects)
+
+    def _pintar_gato(self):
         self.delete("gato")
+        self._formas_gato = []
         self._gato_box = None
         if self.gato_no_dock:
             return
@@ -1100,6 +1186,7 @@ class StatusBar(tk.Canvas):
             if cor:
                 px, py = x0 + col * e, topo + lin * e
                 self.create_rectangle(px, py, px + e, py + e, fill=cor, outline="", tags="gato")
+                self._formas_gato.append((int(px), int(py), e, e))
         self._gato_box = (x0, topo, x0 + jcat.LARG * e, base)
 
     def _tick_gato(self):
@@ -1156,6 +1243,7 @@ def main_solo(wm_pid=None):
     metrics = Metrics()
     metrics.start()
     ctl = {"rect": None, "visivel": False}
+    recorte = RecorteX(root)
 
     def aplicar(est):
         rect = est.get("bar_rect")
@@ -1175,9 +1263,12 @@ def main_solo(wm_pid=None):
             root.deiconify()
             root.lift()
             ctl["visivel"] = True
+            root.update_idletasks()
+            recorte.enviar()
 
     barra = StatusBar(root, 4, pedir_workspace, on_estado=aplicar, solo=True, pid_esperado=wm_pid)
     barra.pack(fill=tk.BOTH, expand=True)
+    barra.on_forma = recorte.aplicar
     barra.start(metrics)
 
     def sair():
