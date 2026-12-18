@@ -123,7 +123,8 @@ try:  # canal de mensagens do JDesk (opcional: sem ele o JCode funciona como sem
 except ImportError:
     jipc = None
 
-PEDIDOS: List[str] = []  # arquivos que o JDesk pediu para abrir (preenchido pela thread do jipc)
+PEDIDOS: List[str] = []  # arquivos pedidos pelo JDesk/barramento (preenchido pela thread do jipc)
+SUJO = None  # enquanto há um editor aberto: função que diz se há alteração não salva
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1067,6 +1068,8 @@ def editar(arg_caminho: str) -> None:
                        perfil=inicial.perfil)
 
     texto_salvo = [texto]
+    global SUJO
+    ja_na_fila = len(PEDIDOS)   # esperaram por uma edição anterior: não tomam a tela sozinhos
     salvamento = {
         "ok": not leitura_falhou,
         "erro": f"falha ao ler o arquivo ({conteudo.erro}) — salvar está bloqueado" if leitura_falhou else "",
@@ -1091,6 +1094,7 @@ def editar(arg_caminho: str) -> None:
         completer=DynamicPythonCompleter(lambda: analise["indice"]),
     )
     buffer.text = texto
+    SUJO = lambda: buffer.text != texto_salvo[0]
 
     def avisar(txt: str, duracao: float = 4.0) -> None:
         """Mensagem temporária na barra de status."""
@@ -1916,10 +1920,11 @@ def editar(arg_caminho: str) -> None:
         avisado = False
         while True:
             await asyncio.sleep(0.15)
-            if not PEDIDOS:
+            if len(PEDIDOS) <= ja_na_fila:
                 avisado = False
                 continue
             if buffer.text == texto_salvo[0]:
+                PEDIDOS.insert(0, PEDIDOS.pop())  # o recém-chegado abre; os da fila continuam nela
                 app.exit()
                 return
             if not avisado:
@@ -2047,18 +2052,20 @@ def editar(arg_caminho: str) -> None:
 # ══════════════════════════════════════════════════════════════════════════════
 #  Modo idle (painel JCode do JDesk) e laço principal
 # ══════════════════════════════════════════════════════════════════════════════
-def _receber(msg: dict) -> None:
-    """Chamado na thread do jipc."""
+def _receber(msg: dict):
+    """Chamado na thread do jipc. O retorno vira a confirmação enviada a quem pediu."""
     if msg.get("cmd") == "open" and msg.get("path"):
+        if jipc is not None and len(PEDIDOS) >= jipc.LIMITE_FILA:
+            return False
         PEDIDOS.append(str(msg["path"]))
+        return "fila" if SUJO is not None and SUJO() else "aberto"
+    return False
 
 
 def tela_idle(ultimo: Optional[str]) -> Optional[str]:
     """Tela de espera. Devolve o caminho pedido, ou None se o usuário saiu (Ctrl+Q)."""
     if PEDIDOS:
-        caminho = PEDIDOS.pop()
-        PEDIDOS.clear()
-        return caminho
+        return PEDIDOS.pop(0)
 
     from prompt_toolkit.layout import WindowAlign
     from prompt_toolkit.layout.containers import VerticalAlign
@@ -2085,9 +2092,7 @@ def tela_idle(ultimo: Optional[str]) -> Optional[str]:
         while True:
             await asyncio.sleep(0.15)
             if PEDIDOS:
-                caminho = PEDIDOS.pop()
-                PEDIDOS.clear()
-                app_idle.exit(result=caminho)
+                app_idle.exit(result=PEDIDOS.pop(0))
                 return
 
     corpo = Window(FormattedTextControl(texto), align=WindowAlign.CENTER, dont_extend_height=True)
@@ -2107,7 +2112,9 @@ def tela_idle(ultimo: Optional[str]) -> Optional[str]:
 
 
 AJUDA = """Uso:
-  jcode <arquivo>          abre o editor
+  jcode <arquivo>          abre no JCode já aberto; se não houver, abre aqui e vira o residente
+  jcode                    fica esperando arquivos (precisa do barramento)
+  jcode --novo [arquivo]   força uma instância nova neste terminal (ou --aqui)
   jcode -map <arquivo>     mostra no terminal o mapa da estrutura do arquivo (sem abrir o editor)
   jcode -setup             menu de configuração (formato do cursor e piscar)
   jcode -h                 esta ajuda
@@ -2139,20 +2146,44 @@ def main() -> None:
             print("Uso: jcode -map <arquivo>", file=sys.stderr)
             sys.exit(2)
         sys.exit(comando_map(args[1]))
-    ignorar_sequencias_modificadas()
+    novo = "--novo" in args or "--aqui" in args
+    args = [a for a in args if a not in ("--novo", "--aqui")]
     # Só o painel "jcode" do JDesk vira um editor residente (idle + recebe pedidos).
     # Um JCode aberto pelo JShell/JFiles dentro do JDesk continua efêmero, como sempre.
     residente = jipc is not None and jipc.disponivel() and os.environ.get("JDESK_PANE") == "jcode"
 
-    if not args and not residente:
+    # Barramento da sessão. O git espera o editor fechar: mensagens dele abrem sempre aqui.
+    barramento = jipc is not None and jipc.destino_barramento() is not None
+    if args and ".git" in Path(args[0]).resolve().parts:
+        novo = True
+    if barramento and not residente and not novo:
+        if args:
+            estado = jipc.abrir(args[0])
+            if estado:
+                print(f"JCode já aberto: {Path(args[0]).name} " +
+                      ("entrou na fila (abre ao fechar o arquivo atual)." if estado == "fila"
+                       else "enviado para lá."))
+                return
+        elif any("open" in p["caps"] for p in jipc.quem()):
+            print("Já há um JCode esperando. Use  jcode --novo  para abrir outro.")
+            return
+
+    # "esperando": volta para a tela idle ao fechar um arquivo (painel do JDesk ou `jcode` sozinho).
+    esperando = residente or (not args and barramento)
+    if not args and not esperando:
         print(AJUDA, end="")
         return
 
-    receptor = None
+    receptor = receptor_bus = None
     if residente:
         receptor = jipc.Receptor("jcode", _receber)
         receptor.iniciar()
+    if barramento:
+        aceita = residente or not novo or not args
+        receptor_bus = jipc.registrar("jcode", _receber, caps=("open",) if aceita else ())
 
+    ignorar_sequencias_modificadas()
+    global SUJO
     proximo: Optional[str] = args[0] if args else None
     ultimo: Optional[str] = None
     try:
@@ -2167,16 +2198,19 @@ def main() -> None:
                 registrar_erro(exc)
                 if not residente:
                     raise
+            finally:
+                SUJO = None
             ultimo = Path(proximo).name
-            proximo = PEDIDOS.pop() if PEDIDOS else None
-            PEDIDOS.clear()
+            proximo = PEDIDOS.pop(0) if PEDIDOS else None
             if proximo is None:
-                if not residente:
+                if not esperando:
                     return
-                jipc.enviar({"cmd": "focus", "target": "jfiles"})  # fechou o arquivo: devolve o foco
+                if residente:
+                    jipc.enviar({"cmd": "focus", "target": "jfiles"})  # fechou o arquivo: devolve o foco
     finally:
-        if receptor:
-            receptor.parar()
+        for r in (receptor, receptor_bus):
+            if r:
+                r.parar()
 
 
 if __name__ == "__main__":

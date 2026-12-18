@@ -342,7 +342,8 @@ def comando_para(arquivo: Path):
             return ["sh", "-c", 'pdftotext -layout "$1" - | less -R', "_", str(arquivo)], False
     if suf in MIDIA and gui and shutil.which("xdg-open"):
         return ["xdg-open", str(arquivo)], True
-    return [sys.executable, str(JCODE), str(arquivo)], False
+    # --novo: quando o JFiles abre aqui dentro, o JCode não pode reencaminhar o arquivo
+    return [sys.executable, str(JCODE), "--novo", str(arquivo)], False
 
 
 def ativar(app):
@@ -365,6 +366,11 @@ def ativar(app):
     # Dentro do JDesk: manda o arquivo para o painel certo; sem JDesk (ou sem resposta) abre aqui.
     if jipc is not None and jipc.enviar({"cmd": "open", "path": str(alvo)}):
         return aviso(f"✓ Aberto no JDesk: {alvo.name}")
+    # Texto/código vai para o JCode já aberto; só desiste de abrir aqui depois do ack.
+    if jipc is not None and str(JCODE) in comando_para(alvo)[0]:
+        estado = jipc.abrir(str(alvo))
+        if estado:
+            return aviso(f"✓ {'Na fila do' if estado == 'fila' else 'Aberto no'} JCode: {alvo.name}")
     S.abrir = alvo
     app.exit()
 
@@ -1159,6 +1165,8 @@ def main(argv=None) -> int:
     if (not S.opts.pick and jipc is not None and jipc.disponivel()
             and os.environ.get("JDESK_PANE") == "jfiles"):
         jipc.Receptor("jfiles", _ao_receber).iniciar()
+    if not S.opts.pick and jipc is not None:
+        jipc.registrar("jfiles")
 
     try:
         while True:

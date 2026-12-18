@@ -856,6 +856,12 @@ def main():
         folder = Path("/mnt/sd")
     else:
         folder = Path.cwd()
+    try:  # aparece no dock; sem barramento (ou sem jipc) toca como sempre
+        sys.path.append(str(Path(__file__).resolve().parent.parent))
+        import jipc
+        jipc.registrar("jplayer")
+    except Exception:
+        pass
     App(folder.resolve() if folder.is_dir() else folder, truecolor, yt_query).run()
 
 

@@ -17,21 +17,34 @@ Mensagens (JSON, uma por linha)
   {"cmd":"focus","target":"jfiles"}               leva o foco do teclado para um pane
   {"cmd":"refresh","path":"/pasta"}               avisa todos os JFiles para relerem
 Toda mensagem leva "token" (checado pelo servidor), "ws" e "de" (preenchidos aqui).
+
+Barramento da sessão (jbus), independente do JDesk
+  * Sobe com  python3 jipc.py barramento [--pai PID]  (o jwm-session faz isso; JBUS=0 desliga).
+  * Endereço e token em $XDG_RUNTIME_DIR/jdev/jbus.json (0600).
+  * registrar(nome, ...)  entra no registro;  quem()  lista;  abrir(path)  entrega com ack.
+  * Ver quem está aberto:  python3 jipc.py quem
 """
 from __future__ import annotations
 
 import hmac
+import fcntl
+import itertools
 import json
 import os
 import queue
 import secrets
+import signal
 import socket
+import stat
+import sys
 import threading
+import time
 from typing import Callable
 
 LIMITE_LINHA = 65536
 LIMITE_FILA = 256        # pedidos pendentes para o JDesk; passou disso, recusa (não cresce sem fim)
 TEMPO_ENTREGA = 1.0      # um Receptor travado não pode congelar quem entrega (a thread do Tk)
+TEMPO_ACK = 1.0          # quanto o barramento espera o programa confirmar um "open"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -92,14 +105,17 @@ class Receptor:
     """Conecta ao JDesk, registra este programa pelo nome e chama ao_receber(msg)
     (em outra thread!) para cada mensagem. Reconecta se a conexão cair."""
 
-    def __init__(self, nome: str, ao_receber: Callable[[dict], None]):
+    def __init__(self, nome: str, ao_receber: Callable[[dict], None],
+                 destino: Callable = None, extra: dict = None):
+        self.destino = destino or _destino
+        self.extra = extra or {}
         self.nome = nome
         self.ao_receber = ao_receber
         self._parar = threading.Event()
         self._thread = None
 
     def iniciar(self) -> bool:
-        if not disponivel() or self._thread:
+        if not self.destino() or self._thread:
             return False
         self._thread = threading.Thread(target=self._loop, daemon=True, name=f"jipc-{self.nome}")
         self._thread.start()
@@ -110,21 +126,21 @@ class Receptor:
 
     def _loop(self) -> None:
         while not self._parar.is_set():
-            d = _destino()
+            d = self.destino()
             if d:
                 host, porta, tok = d
                 try:
                     with socket.create_connection((host, porta), timeout=2) as s:
                         s.settimeout(None)
-                        reg = _completar({"cmd": "register", "name": self.nome}, tok)
+                        reg = _completar({**self.extra, "cmd": "register", "name": self.nome}, tok)
                         s.sendall((json.dumps(reg) + "\n").encode("utf-8"))
-                        self._ler(s)
+                        self._ler(s, tok)
                 except OSError:
                     pass
             if self._parar.wait(1.0):  # tenta reconectar
                 return
 
-    def _ler(self, s: socket.socket) -> None:
+    def _ler(self, s: socket.socket, tok: str) -> None:
         buf = b""
         while not self._parar.is_set():
             parte = s.recv(4096)
@@ -141,10 +157,16 @@ class Receptor:
                     continue
                 if "cmd" not in msg:  # confirmação do registro etc.
                     continue
+                if msg.get("ate") and time.time() > msg["ate"]:
+                    continue  # pedido vencido: quem enviou já abriu por conta própria
                 try:
-                    self.ao_receber(msg)
+                    estado = self.ao_receber(msg)
                 except Exception:
-                    pass
+                    estado = False
+                if "id" in msg:  # o barramento espera confirmação; o JDesk não manda "id"
+                    ack = {"cmd": "ack", "id": msg["id"], "token": tok,
+                           "ok": estado is not False, "estado": estado or ""}
+                    s.sendall((json.dumps(ack) + "\n").encode("utf-8"))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -266,3 +288,294 @@ class Servidor:
         with self.lock:
             alvos = [ws for (ws, n) in self.clientes if n == nome]
         return sum(1 for ws in alvos if self.entregar(ws, nome, msg))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Barramento da sessão (jbus)
+# ══════════════════════════════════════════════════════════════════════════════
+def pasta_barramento() -> str:
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    # sem elogind (comum no Void + startx) não há XDG_RUNTIME_DIR: cai numa pasta 0700 em /tmp
+    return os.path.join(base, "jdev") if base else f"/tmp/jdev-{os.getuid()}"
+
+
+def _arquivo() -> str:
+    return os.path.join(pasta_barramento(), "jbus.json")
+
+
+def _pasta_segura(pasta: str) -> bool:
+    """Só confia numa pasta real (não link), minha e fechada para os outros."""
+    try:
+        st = os.lstat(pasta)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def destino_barramento():
+    """(host, porta, token) do barramento, ou None."""
+    if os.environ.get("JBUS") == "0" or not _pasta_segura(pasta_barramento()):
+        return None
+    try:
+        fd = os.open(_arquivo(), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding="utf-8") as f:
+            st = os.fstat(f.fileno())
+            if st.st_uid != os.getuid() or st.st_mode & 0o077:
+                return None
+            d = json.loads(f.read(4096))
+        return "127.0.0.1", int(d["porta"]), str(d["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _pedir(msg: dict, timeout: float) -> dict:
+    """Um pedido curto ao barramento. {} se não houver, falhar ou demorar."""
+    d = destino_barramento()
+    if not d:
+        return {}
+    host, porta, tok = d
+    try:
+        with socket.create_connection((host, porta), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall((json.dumps({**msg, "token": tok}, ensure_ascii=False) + "\n").encode("utf-8"))
+            r = json.loads(_ler_linha(s))
+        return r if isinstance(r, dict) else {}
+    except Exception:
+        return {}
+
+
+def quem() -> list:
+    """Programas registrados agora: [{name, pid, caps, tty, windowid, desde}, ...]."""
+    return _pedir({"cmd": "list"}, 0.5).get("programas", [])
+
+
+def abrir(path: str) -> str:
+    """Manda abrir `path` em quem aceita "open". Devolve "aberto", "fila" ou "" (não entregou:
+    abra você mesmo)."""
+    r = _pedir({"cmd": "open", "path": os.path.abspath(os.path.expanduser(path))}, TEMPO_ACK + 0.5)
+    return (r.get("estado") or "aberto") if r.get("ok") else ""
+
+
+def registrar(nome: str, ao_receber: Callable = None, caps=()):
+    """Entra no registro enquanto este processo viver. Devolve o Receptor (use .parar()) ou None."""
+    try:
+        tty = os.ttyname(0)
+    except OSError:
+        tty = ""
+    extra = {"pid": os.getpid(), "caps": list(caps), "tty": tty,
+             "windowid": os.environ.get("WINDOWID", "")}
+    r = Receptor(nome, ao_receber or (lambda m: False), destino=destino_barramento, extra=extra)
+    return r if r.iniciar() else None
+
+
+def travar(nome: str):
+    """Marca "este programa está rodando" até o processo morrer. None se outro já marcou."""
+    pasta = pasta_barramento()
+    try:
+        os.makedirs(pasta, mode=0o700, exist_ok=True)
+        if not _pasta_segura(pasta):
+            return None
+        fd = os.open(os.path.join(pasta, nome + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    for _ in range(5):  # quem só está consultando segura o lock por um instante
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            time.sleep(0.02)
+    os.close(fd)
+    return None
+
+
+def travado(nome: str) -> bool:
+    try:
+        fd = os.open(os.path.join(pasta_barramento(), nome + ".lock"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def _pid_vivo(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+class Barramento(Servidor):
+    """Mesmo socket/token/limites do Servidor, mas responde sozinho (não há laço do Tk)."""
+
+    def __init__(self):
+        super().__init__()
+        self.registro: dict = {}   # conn -> dados do programa (em ordem de chegada)
+        self.acks: dict = {}       # id -> (conn esperada, Event, resposta)
+        self.ids = itertools.count(1)
+        self.envio = threading.Lock()
+
+    def programas(self) -> list:
+        with self.lock:
+            for conn, p in list(self.registro.items()):
+                if not _pid_vivo(p["pid"]):
+                    del self.registro[conn]
+            return [dict(p) for p in self.registro.values()]
+
+    def abrir_em_alguem(self, path: str):
+        self.programas()  # descarta mortos
+        with self.lock:
+            alvo = next((c for c, p in self.registro.items() if "open" in p["caps"]), None)
+        if alvo is None:
+            return False, ""
+        n, evento, resp = next(self.ids), threading.Event(), {}
+        self.acks[n] = (alvo, evento, resp)
+        msg = {"cmd": "open", "path": path, "id": n, "ate": time.time() + TEMPO_ACK}
+        try:
+            with self.envio:
+                alvo.settimeout(TEMPO_ENTREGA)
+                alvo.sendall((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+                alvo.settimeout(None)
+            respondeu = evento.wait(TEMPO_ACK)
+        except OSError:
+            respondeu = False
+        finally:
+            self.acks.pop(n, None)
+        if not respondeu:  # travado: sai do registro; se voltar, o Receptor se registra de novo
+            with self.lock:
+                self.registro.pop(alvo, None)
+            try:
+                alvo.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return bool(resp.get("ok")), str(resp.get("estado", ""))
+
+    def _atender(self, conn: socket.socket) -> None:
+        buf = b""
+        try:
+            conn.settimeout(5)
+            while not self.fechado:
+                try:
+                    parte = conn.recv(4096)
+                except socket.timeout:
+                    if conn in self.registro:  # o timeout curto do envio pode vazar para o recv
+                        continue
+                    break
+                if not parte:
+                    break
+                buf += parte
+                if len(buf) > LIMITE_LINHA and b"\n" not in buf:
+                    break
+                while b"\n" in buf:
+                    linha, buf = buf.split(b"\n", 1)
+                    if len(linha) > LIMITE_LINHA:
+                        return
+                    try:
+                        msg = json.loads(linha)
+                    except ValueError:
+                        continue
+                    if not isinstance(msg, dict) or not hmac.compare_digest(
+                            str(msg.get("token", "")).encode(), self.token.encode()):
+                        return
+                    self._tratar(conn, msg)
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.registro.pop(conn, None)
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _tratar(self, conn: socket.socket, msg: dict) -> None:
+        cmd = msg.get("cmd")
+        if cmd == "register":
+            try:
+                p = {"name": str(msg["name"])[:64], "pid": int(msg["pid"]),
+                     "caps": [str(c) for c in msg.get("caps", [])][:16],
+                     "tty": str(msg.get("tty", "")), "windowid": str(msg.get("windowid", "")),
+                     "desde": time.time()}
+            except (KeyError, TypeError, ValueError):
+                return self.responder(conn, False, "registro inválido")
+            with self.lock:
+                if len(self.registro) >= LIMITE_FILA:
+                    return self.responder(conn, False, "registro cheio")
+                self.registro[conn] = p
+            self.responder(conn, True)
+            conn.settimeout(None)
+        elif cmd == "ack":
+            espera = self.acks.get(msg.get("id"))
+            if espera and espera[0] is conn:
+                espera[2].update(msg)
+                espera[1].set()
+        elif cmd == "list":
+            conn.sendall((json.dumps({"ok": True, "programas": self.programas()}) + "\n").encode())
+        elif cmd == "open" and msg.get("path"):
+            ok, estado = self.abrir_em_alguem(str(msg["path"]))
+            conn.sendall((json.dumps({"ok": ok, "estado": estado}) + "\n").encode())
+        else:
+            self.responder(conn, False, "comando desconhecido")
+
+
+def servir(pai: int = 0) -> int:
+    """Roda o barramento até o processo `pai` (a sessão) morrer. Uma instância por usuário."""
+    pasta = pasta_barramento()
+    os.makedirs(pasta, mode=0o700, exist_ok=True)
+    if not _pasta_segura(pasta):
+        print(f"jbus: {pasta} não é uma pasta privada minha; não subo", file=sys.stderr)
+        return 1
+    # o lock é solto pelo kernel quando o dono morre: arquivo velho nunca engana
+    trava = os.open(os.path.join(pasta, "jbus.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("jbus: já há um barramento vivo", file=sys.stderr)
+        return 0
+    bus = Barramento()
+    tmp = f"{_arquivo()}.{os.getpid()}"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump({"porta": bus.porta, "token": bus.token, "pid": os.getpid()}, f)
+    os.replace(tmp, _arquivo())
+    parar = threading.Event()
+    for sinal in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sinal, lambda *_: parar.set())
+    bus.iniciar()
+    try:
+        while not parar.wait(2.0):
+            if pai and not _pid_vivo(pai):
+                break
+    finally:
+        try:
+            os.unlink(_arquivo())
+        except OSError:
+            pass
+        bus.fechar()
+    return 0
+
+
+def main(argv) -> int:
+    if argv[:1] == ["barramento"]:
+        return servir(int(argv[2]) if argv[1:2] == ["--pai"] else 0)
+    if argv == ["quem"]:
+        if not _pedir({"cmd": "list"}, 0.5).get("ok"):
+            print("jbus: barramento desligado")
+            return 1
+        for p in quem():
+            print(f"{p['name']:8} pid={p['pid']:<7} {p['tty']:12} {' '.join(p['caps'])}")
+        return 0
+    print("uso: jipc.py barramento [--pai PID] | quem", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

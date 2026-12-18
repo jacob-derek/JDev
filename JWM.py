@@ -98,7 +98,7 @@ RATIO_STEP = 0.04
 WEIGHT_STEP = 0.12
 MOVE_STEP = 10
 RESIZE_STEP = 20
-HOTPLUG_POLL = 2.0   # s entre checagens de monitores ligados/desligados
+HOTPLUG_POLL = 86400.0  # consulta de monitor desligada: xrandr custa 158ms e soluça a tela
 LAYOUT_SCRIPT = APP_DIR / "jwm-layout"
 # Padrão: foco por teclado/clique, nunca só por passar o ponteiro.
 # Para reativar o comportamento antigo: JWM_FOCUS_FOLLOWS_MOUSE=1.

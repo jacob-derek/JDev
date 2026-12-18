@@ -46,6 +46,11 @@ except ImportError:
     FOCUS, MODE = "#b04a67", "#9ece6a"
     GREEN, BLUE, CYAN, RED, YELLOW = "#9ece6a", "#7aa2f7", "#7dcfff", "#f7768e", "#e0af68"
 try:
+    import jipc
+except ImportError:
+    jipc = None
+
+try:
     from jtheme import BAR_FONT
 except ImportError:
     BAR_FONT = 12
@@ -637,6 +642,7 @@ class StatusBar(tk.Canvas):
         self.current = 0
         self.created = set()
         self.modo = ""            # modo do próprio JDesk (resize de painéis)
+        self.com_dock = self.gato_no_dock = False   # só a barra solta cede lugar ao JDock
         self.dados = {}           # último snapshot das métricas
         self.estado = {}          # conteúdo do jwm-state.json
         self._estado_mtime = None
@@ -900,10 +906,13 @@ class StatusBar(tk.Canvas):
         if jpopup:
             right.append(("notif", sino_segs))
         clock = ([] if compact else [(data + "  ", DIM, False)]) + [(hora, FG, True)]
+        if self.solo and jipc is not None:          # dock caiu ou JDOCK=0: tudo volta sozinho
+            self.com_dock = jipc.travado("jdock")
+            self.gato_no_dock = self.com_dock and jipc.travado("jdock-gato")
         # Cabe tudo? Senão somem as métricas menos importantes (workspaces e relógio ficam sempre).
-        wsw = self.n_ws * self.TAB_W + 8
+        wsw = 0 if self.com_dock else self.n_ws * self.TAB_W + 8
         cw = self._medir(clock, clock=True) + 2 * self.PAD
-        livre = W - 2 * GAP - (wsw + GAP) - (cw + GAP)
+        livre = W - 2 * GAP - (wsw + GAP if wsw else 0) - (cw + GAP)
         manter = escolher_direita({k: self._medir(sg) + 2 * self.PAD + GAP for k, sg in right}, livre)
         right = [(k, sg) for k, sg in right if k in manter]
         larg_dir = sum(self._medir(sg) + 2 * self.PAD + GAP for _k, sg in right)
@@ -911,7 +920,7 @@ class StatusBar(tk.Canvas):
         split = est.get("split")
         janelas = d.get("janelas")                 # None = sem python-xlib: volta ao título da janela ativa
         titulo = "" if (compact or janelas is not None) else (est.get("title") or "")
-        sig = (W, self.n_ws, self.current, tuple(sorted(self.created)), self.modo, modo_wm, split, titulo, self._hover, d.get("kbd"), tuple(janelas) if janelas else (),
+        sig = (self.com_dock, self.gato_no_dock, W, self.n_ws, self.current, tuple(sorted(self.created)), self.modo, modo_wm, split, titulo, self._hover, d.get("kbd"), tuple(janelas) if janelas else (),
                tuple(tuple(s) for _k, s in right), tuple(clock), sino_bg, sino_dnd, self.painel is not None)
         if not force and sig == self._sig:
             return
@@ -925,21 +934,22 @@ class StatusBar(tk.Canvas):
 
         # ── esquerda: workspaces (+ modos) ──
         x = GAP
-        self._capsula(x, x + wsw, y1, y2, PILL_BG)
-        for i in range(self.n_ws):
-            tx1 = x + 4 + i * self.TAB_W
-            tx2 = tx1 + self.TAB_W
-            if i == self.current:
-                self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, FOCUS)
-                cor = ON_ACCENT
-            elif self._hover == ("tab", i):
-                self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, PILL_HOVER)
-                cor = FG
-            else:
-                cor = FG if i in self.created else DIM
-            self.create_text((tx1 + tx2) / 2, cy, text=str(i + 1), fill=cor, font=self.font_bold)
-            self._hits.append((tx1, tx2, "tab", i))
-        x += wsw + GAP
+        if wsw:
+            self._capsula(x, x + wsw, y1, y2, PILL_BG)
+            for i in range(self.n_ws):
+                tx1 = x + 4 + i * self.TAB_W
+                tx2 = tx1 + self.TAB_W
+                if i == self.current:
+                    self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, FOCUS)
+                    cor = ON_ACCENT
+                elif self._hover == ("tab", i):
+                    self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, PILL_HOVER)
+                    cor = FG
+                else:
+                    cor = FG if i in self.created else DIM
+                self.create_text((tx1 + tx2) / 2, cy, text=str(i + 1), fill=cor, font=self.font_bold)
+                self._hits.append((tx1, tx2, "tab", i))
+            x += wsw + GAP
 
         def cabe(segs):      # a pílula só entra se ainda sobra lugar para o relógio (ele tem prioridade)
             return x + self._medir(segs) + 2 * self.PAD + GAP + cw + GAP <= W - larg_dir
@@ -1075,6 +1085,8 @@ class StatusBar(tk.Canvas):
     def _desenhar_gato(self):
         self.delete("gato")
         self._gato_box = None
+        if self.gato_no_dock:
+            return
         g = self.gato
         if not g or not g.visivel or not self._livre:
             return

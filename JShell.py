@@ -641,7 +641,8 @@ def abrir_jcode(caminho, criar=False, aqui=False):
         return 0
 
     try:
-        return subprocess.run([sys.executable, str(JCODE), str(arquivo)]).returncode
+        flags = ["--novo"] if aqui else []  # --aqui: não reencaminhar ao JCode já aberto
+        return subprocess.run([sys.executable, str(JCODE), *flags, str(arquivo)]).returncode
     except KeyboardInterrupt:
         imprimir("\n<secondary>JCode interrompido.</secondary>")
         return 130
@@ -1359,11 +1360,16 @@ def cmd_git(args):
 
 @comando("jcode", "arquivo", "Abre um arquivo no JCode", "JShell")
 def cmd_jcode(args):
-    aqui = "--aqui" in args
-    args = [a for a in args if a != "--aqui"]
-    if not args:
-        imprimir("<info>Uso:</info> <command>jcode</command> [--aqui] <arg>arquivo</arg>")
-        return 1
+    aqui = "--aqui" in args or "--novo" in args
+    args = [a for a in args if a not in ("--aqui", "--novo")]
+    if not args:  # sem arquivo: o JCode residente (idle) neste terminal
+        if not JCODE.exists():
+            return erro(f"JCode não encontrado: {fmt(JCODE)}")
+        flags = ["--novo"] if aqui else []
+        try:
+            return subprocess.run([sys.executable, str(JCODE), *flags]).returncode
+        except KeyboardInterrupt:
+            return 130
 
     if args[0].lower() == "new":
         if len(args) < 2:
@@ -2805,6 +2811,8 @@ def main():
 
     tema_tty()
     importar_ambiente_login()
+    if jipc is not None and os.environ.get("DISPLAY"):  # aparece no dock (no tty não há janela)
+        jipc.registrar("jshell")
     imprimir("<prompt>JShell</prompt>")
     MOTOR = iniciar_motor()
     if MOTOR is not None:
