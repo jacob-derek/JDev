@@ -139,6 +139,53 @@ def faixas(x0, y0, x1, y1, r=18):
     return [f for f in saida if f[2] > 0 and f[3] > 0]
 
 
+def suavizar(t: float) -> float:
+    """Easing de saída cúbico, preso entre 0 e 1."""
+    t = max(0.0, min(1.0, float(t)))
+    return 1 - (1 - t) ** 3
+
+
+def monitor_primario(saida: str):
+    """(x, y, w, h) do primário na saída de `xrandr --listmonitors`; sem primário, o primeiro."""
+    monitores = []
+    for linha in (saida or "").splitlines():
+        m = re.search(r"(\+\*?|\*)\S*\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", linha)
+        if m:
+            marca, w, h, x, y = m.groups()
+            monitores.append(("*" in marca, (int(x), int(y), int(w), int(h))))
+    if not monitores:
+        return None
+    return next((rect for primario, rect in monitores if primario), monitores[0][1])
+
+
+def unir(programas, janelas, pai=pai_de):
+    """Une programas do jbus e janelas conhecidas sem duplicar a mesma janela.
+
+    Devolve [(ícone, nome, workspace, wid)]. JRun fica fora: ele já é o canto do dock.
+    """
+    itens, usados = [], set()
+    simples = {wid: (dados[0], dados[1]) for wid, dados in janelas.items()}
+    for prog in programas or []:
+        nome = str(prog.get("name") or "").lower()
+        if nome == "jrun":
+            continue
+        wid = janela_do_programa(prog, simples, pai)
+        if wid is not None and wid not in usados:
+            usados.add(wid)
+            itens.append((VISUAL.get(nome, ("generico", "fg"))[0], nome, simples[wid][1], wid))
+    for wid, dados in janelas.items():
+        if wid in usados or len(dados) < 3:
+            continue
+        texto = f"{dados[2]} {dados[3] if len(dados) > 3 else ''}".lower()
+        nome = next((n for n in (*VISUAL, "jterm") if n in texto), None)
+        if nome == "jterm":
+            nome = "jshell"
+        if nome:
+            usados.add(wid)
+            itens.append((VISUAL[nome][0], nome, dados[1], wid))
+    return itens
+
+
 # ── X11 (uma conexão só; sem python-xlib o dock mostra o canto e os programas, sem foco) ──
 class X11:
     def __init__(self):
