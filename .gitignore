@@ -41,3 +41,7 @@ downloads/
 *.pptx
 *.ppt
 *.part
+
+# tools específicas
+tools/muzi
+*.bk

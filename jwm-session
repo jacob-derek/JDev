@@ -43,7 +43,7 @@ sobe_picom() {
         fi
     fi
 }
-case "${JCOMPOSITOR:-nenhum}" in
+case "${JCOMPOSITOR:-tpc}" in
     nenhum) ;;
     picom) sobe_picom ;;
     *)
@@ -113,13 +113,6 @@ fi
 if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
     python3 "$HERE/jdoodles.py" >> "$LOG" 2>&1 &
 fi
-
-# Dock em L (JDOCK=0 desliga; fica de fora no --bare). A JBar esconde os workspaces enquanto ele roda.
-case " $* " in *" --bare "*) ;; *)
-    if [ "${JDOCK:-1}" != "0" ] && [ -f "$HERE/JDock.py" ]; then
-        python3 "$HERE/JDock.py" >> "$LOG" 2>&1 &
-    fi ;;
-esac
 
 # Ponte Muzi -> JToast (MUZI=0 desliga)
 if [ "${MUZI:-1}" != "0" ] && [ -f "$HERE/tools/muzi/muzi-sobe.sh" ]; then
