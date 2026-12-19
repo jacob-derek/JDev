@@ -140,6 +140,82 @@ class Arvore:
         fa.wid, fb.wid = b, a
         self.folhas[a], self.folhas[b] = fb, fa
 
+    def _envolver(self, alvo: No, f: Folha, orient: str, antes: bool, ratio: float = 0.5) -> None:
+        """Põe a folha `f` (já fora da árvore) ao lado de `alvo` (folha ou grupo), dividindo em `orient`.
+        `antes`: f fica à esquerda/acima. `ratio` é a fatia da metade 'a'."""
+        pai = alvo.pai               # guardar antes: o construtor de Divisao reaponta alvo.pai
+        div = Divisao(orient, f, alvo, ratio) if antes else Divisao(orient, alvo, f, ratio)
+        div.rect = alvo.rect
+        div.pai = pai
+        if pai is None:
+            self.raiz = div
+        elif pai.a is alvo:
+            pai.a = div
+        else:
+            pai.b = div
+        self.folhas[f.wid] = f
+
+    @staticmethod
+    def _colunas(n: No, orient: str) -> int:
+        """Quantas 'colunas' (ou linhas) a árvore tem no eixo `orient`, vendo cadeias da mesma orientação como lista."""
+        if isinstance(n, Divisao) and n.orient == orient:
+            return Arvore._colunas(n.a, orient) + Arvore._colunas(n.b, orient)
+        return 1
+
+    def mover(self, wid: int, direcao: str) -> bool:
+        """Move a janela na direção (left/right/up/down) como o Sway. Devolve False se não há o que mover.
+
+        Sobe da folha até o 1º ancestral que divide no eixo do movimento e tem irmão do lado pedido:
+          * janela direta nessa lista: troca com o vizinho (se for grupo, entra nele);
+          * janela dentro de um grupo de outro eixo: sai do grupo e fica ao lado dele.
+        Sem ancestral assim, vira nova coluna/linha na ponta da árvore (o resto fica do outro lado)."""
+        f = self.folhas.get(wid)
+        if f is None or len(self.folhas) < 2:
+            return False
+        orient = "h" if direcao in ("left", "right") else "v"
+        frente = direcao in ("right", "down")
+        no: No = f
+        direto = True                 # só divisões do mesmo eixo entre a janela e o ancestral
+        achou: Optional[Divisao] = None
+        while no.pai is not None:
+            pai = no.pai
+            if pai.orient != orient:
+                direto = False
+            elif (pai.a is no) == frente:        # há irmão do lado do movimento
+                achou = pai
+                break
+            no = pai
+        if achou is None:
+            if direto:                           # já é a ponta da lista
+                return False
+            self.remover(wid)
+            n = self._colunas(self.raiz, orient)
+            antes = not frente
+            self._envolver(self.raiz, f, orient, antes, 1 / (n + 1) if antes else n / (n + 1))
+            return True
+        if not direto:                           # sai do grupo e fica ao lado dele
+            lado = "a" if achou.a is no else "b"
+            self.remover(wid)
+            self._envolver(getattr(achou, lado), f, orient, not frente)
+            return True
+        n: No = achou.b if frente else achou.a   # desce até o elemento mais perto, do lado de onde a janela chega
+        grupo = False
+        while isinstance(n, Divisao):
+            if n.orient == orient:
+                n = n.a if frente else n.b
+            else:
+                grupo = True
+                n = n.a if _sobre(n.a.rect, f.rect, orient) >= _sobre(n.b.rect, f.rect, orient) else n.b
+        if not grupo:
+            self.trocar(wid, n.wid)
+            return True
+        self.remover(wid)                        # entra no grupo, ao lado da folha escolhida
+        perp = "v" if orient == "h" else "h"
+        i = 1 if perp == "v" else 0
+        antes = f.rect[i] + f.rect[i + 2] / 2 < n.rect[i] + n.rect[i + 2] / 2
+        self._envolver(n, f, perp, antes)
+        return True
+
     def redimensionar(self, wid: int, direcao: str, px: int, gap: int) -> bool:
         """Move a divisória mais próxima na direção dada (left/right/up/down) em `px` pixels.
         'right'/'down' CRESCEM a janela (largura/altura); 'left'/'up' ENCOLHEM (como o modo resize do sway)."""
@@ -160,6 +236,13 @@ class Arvore:
                 return True
             no = pai
         return False
+
+
+def _sobre(r1: Rect, r2: Rect, orient: str) -> int:
+    """Sobreposição no eixo perpendicular ao movimento (movimento 'h' compara em y)."""
+    if orient == "h":
+        return min(r1[1] + r1[3], r2[1] + r2[3]) - max(r1[1], r2[1])
+    return min(r1[0] + r1[2], r2[0] + r2[2]) - max(r1[0], r2[0])
 
 
 def vizinho(rects: dict[int, Rect], wid: int, direcao: str) -> Optional[int]:

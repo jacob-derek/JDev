@@ -195,18 +195,19 @@ typedef struct {
     int mapeada, eh_overlay, attr_ok;
     XRenderPictFormat *fmt;
     Pixmap pm; Picture src; int src_transf;       /* pixmap nomeado + Picture, ate a janela mudar de tamanho */
-    int props_ok, eh_dock; double alfa;           /* tipo e opacidade */
-    int forma_ok, forma_cheia, n_rects; XRectangle *rects;
+    int props_ok, eh_dock, fs; double alfa;       /* tipo, tela cheia (_NET_WM_STATE) e opacidade */
+    int forma_ok, forma_cheia, forma_vazia, n_rects; XRectangle *rects;
     Pixmap mp; Picture masc; int mp_W, mp_H; double mp_a;   /* mascara propria (dock/toast/tela cheia/forma) */
     unsigned long cor; int cor_ok; double cor_t;  /* cor da borda amostrada */
     Picture cor_pic; unsigned long cor_pic_v; int cor_pic_ok;
-    double nasceu;
+    double nasceu, mov_t, slide_t0; int ax, ay;   /* slide (TPC_SLIDE_MS): de onde veio, relativo ao destino */
 } Jan;
 static Jan *cena[MAX_JAN]; static int n_cena = 0;     /* de baixo para cima, igual ao XQueryTree */
 static int ressinc = 0;                                /* algo inesperado: refaz a lista com 1 XQueryTree */
 static Window vigiadas[1024], vig_topo[1024]; static int n_vigiadas = 0;
-static Atom a_ativa, a_papel, a_tipo, a_dock, a_desk, a_notif, a_opac;
+static Atom a_ativa, a_papel, a_tipo, a_dock, a_desk, a_notif, a_opac, a_estado, a_fs;
 static double opacidade = 0.88;
+static double slide_s = 0;   /* TPC_SLIDE_MS: duracao do deslize ao mover janela (0 = desligado) */
 static int tela_w, tela_h, dano_evento = -1, shape_evento = -1;
 static XserverRegion reg_quadro;
 static XRenderPictFormat *fmt_raiz;
@@ -488,6 +489,12 @@ static void ler_props(Jan *j) {
     if (XGetWindowProperty(d, j->w, a_opac, 0, 1, False, XA_CARDINAL, &rt, &rf, &rn, &rr, &rd) == Success && rd) {
         j->alfa = *(unsigned long *)rd / 4294967295.0; XFree(rd);
     }
+    rd = NULL; j->fs = 0;
+    if (XGetWindowProperty(d, j->w, a_estado, 0, 32, False, XA_ATOM, &rt, &rf, &rn, &rr, &rd) == Success && rd) {
+        Atom *es = (Atom *)rd;
+        for (unsigned long k = 0; k < rn; k++) if (es[k] == a_fs) j->fs = 1;
+        XFree(rd);
+    }
     j->props_ok = 1; liberar_mascara(j);
 }
 static void ler_forma(Jan *j) {
@@ -496,7 +503,9 @@ static void ler_forma(Jan *j) {
     int iw = j->W - 2 * j->bw, ih = j->H - 2 * j->bw;
     free(j->rects); j->rects = NULL; j->n_rects = 0;
     /* a forma vem sem a borda: compara com o tamanho interno */
-    j->forma_cheia = !rs || (n == 1 && rs[0].x <= 0 && rs[0].y <= 0 && rs[0].width >= iw && rs[0].height >= ih);
+    /* com SHAPE ativo, n == 0 = forma VAZIA (nada visivel), nao "sem forma": tratar como cheia desenhava a cortina/janela inteira */
+    j->forma_vazia = (shape_evento >= 0 && n == 0);
+    j->forma_cheia = !j->forma_vazia && (!rs || (n == 1 && rs[0].x <= 0 && rs[0].y <= 0 && rs[0].width >= iw && rs[0].height >= ih));
     if (rs) {
         j->n_rects = n;
         if (!j->forma_cheia) { j->rects = malloc(sizeof(XRectangle) * n); if (j->rects) memcpy(j->rects, rs, sizeof(XRectangle) * n); else j->n_rects = 0; }
@@ -504,7 +513,7 @@ static void ler_forma(Jan *j) {
     }
     j->forma_ok = 1; liberar_mascara(j);
 }
-static int tela_cheia_de(Jan *j) { return j->W >= tela_w && j->H >= tela_h; }
+static int tela_cheia_de(Jan *j) { return j->fs || (j->W >= tela_w && j->H >= tela_h); }
 static int tem_borda(Jan *j) { return j->bw > 0 && !tela_cheia_de(j) && j->forma_cheia && !j->eh_dock; }
 static void resolver(double agora) {
     if (papel_sujo) {
@@ -558,6 +567,17 @@ static void pintar_janela(Jan *j, double agora) {
     }
     int dw = (int)(W * escala), dh = (int)(H * escala);
     int dx = j->x - DESLOC(bw) + (W - dw) / 2, dy = j->y - DESLOC(bw) + (H - dh) / 2;
+    if (j->slide_t0 > 0) {                        /* TPC_SLIDE_MS: o pixmap ja esta no tamanho final; so desliza ate o destino */
+        double t = (agora - j->slide_t0) / slide_s;
+        if (t >= 1.0) j->slide_t0 = 0;
+        else {
+            double r = (1 - t) * (1 - t) * (1 - t);          /* ease-out cubico: fracao que falta */
+            int sx = (int)(j->ax * r), sy = (int)(j->ay * r);
+            dx += sx; dy += sy;
+            /* proximo quadro: da posicao atual ate o destino */
+            somar_caixa(j->x - DESLOC(bw) + (sx < 0 ? sx : 0), j->y - DESLOC(bw) + (sy < 0 ? sy : 0), W + abs(sx), H + abs(sy), bw);
+        }
+    }
     if (escala < 1.0) {
         double s = 1.0 / escala;
         XTransform tr = {{{XDoubleToFixed(s), 0, 0}, {0, XDoubleToFixed(s), 0}, {0, 0, XDoubleToFixed(1)}}};
@@ -606,6 +626,7 @@ static void quadro(void) {
     for (int i = 0; i < n_cena; i++) {
         Jan *j = cena[i];
         if (!j->mapeada || j->eh_overlay || !j->attr_ok) continue;
+        if (j->forma_vazia) continue;                     /* nada a desenhar */
         int m = 2 * j->bw + 2;
         if (!interseta(j->x - DESLOC(j->bw) - m, j->y - DESLOC(j->bw) - m, j->W + 2 * m, j->H + 2 * m)) continue;
         garantir_pm(j);
@@ -686,6 +707,14 @@ static void tratar(XEvent *e) {
                 liberar_conteudo(j); liberar_mascara(j);
                 if (c->border_width != j->bw) j->cor_ok = 0;
             }
+            if (j->x != c->x || j->y != c->y) {
+                double t = agora_s();
+                int ddx = j->x - c->x, ddy = j->y - c->y;
+                if (slide_s > 0 && j->mapeada && j->nasceu && !j->eh_dock && t - j->mov_t > 0.25 && abs(ddx) + abs(ddy) > 40) {
+                    j->ax = ddx; j->ay = ddy; j->slide_t0 = t;   /* salto grande e isolado: anima (arrasto continuo nao) */
+                } else j->slide_t0 = 0;
+                j->mov_t = t;
+            }
             j->x = c->x; j->y = c->y; j->W = W; j->H = H; j->bw = c->border_width;
             reordenar(j, c->above);
             dano_jan(j);                           /* caixa nova */
@@ -707,7 +736,7 @@ static void tratar(XEvent *e) {
         st_ev[4]++;
         if (e->xproperty.window != raiz) {
             Jan *j = achar(e->xproperty.window);
-            if (j && (e->xproperty.atom == a_tipo || e->xproperty.atom == a_opac)) { j->props_ok = 0; dano_jan(j); }
+            if (j && (e->xproperty.atom == a_tipo || e->xproperty.atom == a_opac || e->xproperty.atom == a_estado)) { j->props_ok = 0; dano_jan(j); }
             break;
         }
         if (e->xproperty.atom == a_papel) { papel_sujo = 1; causa_tela = 4; tela_toda(); }       /* papel de parede trocado */
@@ -764,10 +793,13 @@ int main(int argc, char **argv) {
     a_desk = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
     a_notif = XInternAtom(d, "_NET_WM_WINDOW_TYPE_NOTIFICATION", False);
     a_opac = XInternAtom(d, "_NET_WM_WINDOW_OPACITY", False);
+    a_estado = XInternAtom(d, "_NET_WM_STATE", False);
+    a_fs = XInternAtom(d, "_NET_WM_STATE_FULLSCREEN", False);
     if (getenv("TPC_RELOGIO_MS")) relogio_s = atof(getenv("TPC_RELOGIO_MS")) / 1000.0;
     if (getenv("TPC_HZ") && atof(getenv("TPC_HZ")) >= 10) quadro_s = 1.0 / atof(getenv("TPC_HZ"));
     if (getenv("TPC_SETTLE_MS")) settle_s = atof(getenv("TPC_SETTLE_MS")) / 1000.0;
     if (getenv("TPC_COR_MS")) cor_ms = atof(getenv("TPC_COR_MS"));
+    if (getenv("TPC_SLIDE_MS")) slide_s = atof(getenv("TPC_SLIDE_MS")) / 1000.0;
     if (getenv("TPC_RENOMEAR")) renomear = atoi(getenv("TPC_RENOMEAR"));
     if (getenv("TPC_BP")) backpressure = atoi(getenv("TPC_BP"));
     if (getenv("TPC_VERIFICAR")) verificar = atoi(getenv("TPC_VERIFICAR"));

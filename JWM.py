@@ -101,6 +101,8 @@ DEFAULT_MASTER_RATIO = 0.80
 RATIO_STEP = 0.04
 WEIGHT_STEP = 0.12
 MOVE_STEP = 10
+BARRA_EM_FULLSCREEN = os.environ.get("JWM_BARRA_EM_TELA_CHEIA", "0").strip().lower() in {"1", "yes", "true", "on"}
+DRAG_MIN = 5            # px que o mouse precisa andar com Super apertado para valer como arraste
 RESIZE_STEP = 20
 CHECK_FILHOS = 2.0      # JDesk/JBar morreram? (Popen.poll é só um waitpid: custo desprezível)
 RANDR_DEBOUNCE = 0.4    # espera os eventos RandR assentarem (o monitor oscila ao ligar) antes de reagir
@@ -471,11 +473,27 @@ class JWM:
             return JDESK_BAR
         return 0
 
+    def _fullscreen_no_primario(self) -> bool:
+        """Há janela em tela cheia neste workspace, no monitor da barra? Então barra e docks cedem."""
+        return (not BARRA_EM_FULLSCREEN) and any(
+            c.fullscreen and c.monitor == self.desk_monitor for c in self._visible_clients())
+
+    def _set_fs_state(self, c: Client) -> None:
+        try:
+            fs = self.a["_NET_WM_STATE_FULLSCREEN"]
+            states = [a for a in self._property_values(c.window, self.a["_NET_WM_STATE"]) if a != fs]
+            if c.fullscreen:
+                states.append(fs)
+            c.window.change_property(self.a["_NET_WM_STATE"], Xatom_atom(), 32, states)
+        except Exception:
+            pass
+
     def _write_state(self) -> None:
         """Publica o estado do WM para a JBar (que só lê). Escrita atômica e só quando algo muda."""
         c = self.clients.get(self.active) if self.active is not None else None
         ws = self.workspaces[self.current_ws]
-        dados = {"pid": os.getpid(), "bar": self.bar_visible, "mode": self.mode, "split": ws.next_orient,
+        dados = {"pid": os.getpid(), "bar": self.bar_visible and not (self.bar_solo and self._fullscreen_no_primario()),
+                 "mode": self.mode, "split": ws.next_orient,
                  "title": (c.title if c else "") or "", "ws": self.current_ws + 1,
                  # para a JBar solo: quantos workspaces, quais têm janelas (0-based) e onde fica a faixa dela
                  "n_ws": len(self.workspaces), "tema_rev": self.tema_rev,
@@ -852,7 +870,7 @@ class JWM:
 
     def _subir_docks(self) -> None:
         """Docks no topo da pilha, mas só se já não estiverem lá: levantar à toa faz o Xorg redesenhar."""
-        if not self.docks:
+        if not self.docks or self._fullscreen_no_primario():
             return
         try:
             filhos = self.root.query_tree().children
@@ -1203,6 +1221,10 @@ class JWM:
         tree = self.workspaces[self.current_ws].trees.get(c.monitor)
         if c not in tile or tree is None:
             return
+        if tree.mover(c.wid, direction):         # regra estilo Sway (jtile.Arvore.mover)
+            self.arrange()
+            self.focus(c.wid)
+            return
         alvo = vizinho({t.wid: t.geom for t in tile}, c.wid, direction)
         if alvo is None:
             return
@@ -1214,6 +1236,8 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
+        if c.fullscreen:
+            return
         if c.floating:
             c.auto = False
             x, y, w, h = c.geom
@@ -1235,6 +1259,8 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
+        if c.fullscreen:          # tela cheia travada: só Super+F sai
+            return
         c.auto = False
         if not c.floating:
             # Retângulo confortável centralizado no monitor da janela ativa.
@@ -1253,15 +1279,7 @@ class JWM:
             return
         c = self.clients[self.active]
         c.fullscreen = not c.fullscreen
-        try:
-            states = self._property_values(c.window, self.a["_NET_WM_STATE"])
-            fs = self.a["_NET_WM_STATE_FULLSCREEN"]
-            states = [atom for atom in states if atom != fs]
-            if c.fullscreen:
-                states.append(fs)
-            c.window.change_property(self.a["_NET_WM_STATE"], Xatom_atom(), 32, states)
-        except Exception:
-            pass
+        self._set_fs_state(c)
         self.arrange()
 
     def switch_workspace(self, idx: int) -> None:
@@ -1522,32 +1540,35 @@ class JWM:
         if wid == self.desktop_id:
             return
         c = self.clients.get(wid)
-        if not c or not (ev.state & X.Mod4Mask):
+        if not c or c.fullscreen or not (ev.state & X.Mod4Mask):
             return
         button = ev.detail
         if button not in (1, 3):
             return
         self.focus(wid)
-        c.auto = False
-        if not c.floating:
-            x, y, w, h = c.geom
-            c.floating = True
-            c.geom = (x, y, w, h)
-            self.arrange()
-        # O passive grab (Super+botão) já captura os eventos de movimento/liberação.
-        c.geom = self._geom(c.window)
+        # só ARMA o arraste: a janela só vira flutuante quando o mouse andar de verdade (_motion)
         self.drag = {"wid": wid, "button": button, "root_x": ev.root_x, "root_y": ev.root_y,
-                     "geom": c.geom}
+                     "geom": c.geom, "ativo": False}
         self.dpy.flush()
 
     def _motion(self, ev) -> None:
         if not self.drag:
             return
         c = self.clients.get(self.drag["wid"])
-        if not c:
+        if not c or c.fullscreen:
             return
-        sx, sy, sw, sh = self.drag["geom"]
         dx, dy = ev.root_x - self.drag["root_x"], ev.root_y - self.drag["root_y"]
+        if not self.drag["ativo"]:
+            if abs(dx) < DRAG_MIN and abs(dy) < DRAG_MIN:
+                return                      # clique sem arrasto: a janela não muda
+            self.drag["ativo"] = True
+            c.auto = False
+            if not c.floating:
+                c.floating = True
+                self.arrange()
+            c.geom = self._geom(c.window)
+            self.drag["geom"] = c.geom
+        sx, sy, sw, sh = self.drag["geom"]
         if self.drag["button"] == 1:
             x, y = sx + dx, sy + dy
             c.geom = (max(0, min(x, self.width - sw)), max(0, min(y, self.height - sh)), sw, sh)
@@ -1603,6 +1624,7 @@ class JWM:
             if self.a["_NET_WM_STATE_FULLSCREEN"] in atoms:
                 want = (action == 1) or (action == 2 and not c.fullscreen)
                 c.fullscreen = want
+                self._set_fs_state(c)
                 self.arrange()
 
     def _confirmar_geom(self, c: Client) -> None:
@@ -1690,12 +1712,14 @@ class JWM:
             self._motion(ev)
         elif ev.type == X.ButtonRelease:
             if self.drag:
+                moveu = self.drag.get("ativo")
                 self.drag = None
                 try:
                     self.dpy.ungrab_pointer(X.CurrentTime)
                 except Exception:
                     pass
-                self.arrange()
+                if moveu:
+                    self.arrange()
         elif ev.type == X.PropertyNotify:
             wid = ev.window.id
             if wid in self.clients and ev.atom in (self.a["WM_NAME"], self.a["_NET_WM_NAME"], self.a["WM_CLASS"]):
