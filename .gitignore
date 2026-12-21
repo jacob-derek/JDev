@@ -45,5 +45,5 @@ downloads/
 # tools específicas
 tools/muzi
 *.bk
-*.bk*
+*.bk2
 /tpc
