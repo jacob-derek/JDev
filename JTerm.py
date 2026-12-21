@@ -7,9 +7,13 @@ JFiles (que o JShell abre via subprocess) funcionam normalmente, inclusive
 programas de tela cheia, cores, setas, cursor, redimensionamento etc.
 
 Dependências:
-    pip install pyte
-    pip install pywinpty        # somente no Windows
+    pip install pyte python-xlib pillow
+    jgrid.py ao lado deste arquivo (superfície de células X11, sem tkinter)
     (prompt_toolkit é dependência do JShell, não deste arquivo)
+
+Versão jgrid (v1): uma janela por terminal, só Linux/X11. O JDesk com vários
+painéis e o Sixel ficam de fora por enquanto (o jgrid tem uma janela por Grade
+e não desenha imagem sobre o texto).
 
 Uso:
     python JTerm.py                  -> abre o JShell.py (mesma pasta)
@@ -37,9 +41,9 @@ import signal
 import sys
 import threading
 import time
-import tkinter as tk
 import unicodedata
-from tkinter import font, messagebox
+
+from jgrid import Grade
 
 import pyte
 
@@ -56,7 +60,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SCROLLBACK = 5000          # linhas de histórico
 FEED_BUDGET = 0.012        # segundos máx. processando saída por ciclo (mantém a UI viva)
 BUSY_MS, IDLE_MS = 3, 10   # intervalo do ciclo com/sem saída
-MAX_TAGS = 1500            # limite de estilos distintos antes de limpar o cache
 FONT_MIN, FONT_MAX = 7, 32
 KEEP_OPEN_ON_ERROR = True  # se o processo sair com erro, mantém a janela para ler a mensagem
 AUTOSCROLL_MS = 45         # intervalo da rolagem automática ao arrastar a seleção para fora da janela
@@ -344,44 +347,14 @@ class TermScreen(pyte.Screen):
 # ── Painel: um pty + emulador + widget (reutilizável em janela única ou no JDesk) ──
 BORDER_FOCUS = _BLUE
 
-_family_cache = None
-
-
-def pick_family():
-    global _family_cache
-    if _family_cache is None:
-        families = set(font.families())
-        _family_cache = next((f for f in FONT_CANDIDATES if f in families), "TkFixedFont")
-    return _family_cache
-
-
-_icones_cache = None
-
-
 def icones_padrao():
-    """"nerd" só se há alguma Nerd Font instalada (o Tk cai nela para os glifos); senão "ascii",
-    para os ícones não virarem quadradinhos. JICONES no ambiente sempre vence (setdefault)."""
-    global _icones_cache
-    if _icones_cache is None:
-        try:
-            achou = any("nerd" in f.lower() or f.lower().endswith((" nf", " nfm", " nfp"))
-                        for f in font.families())
-        except tk.TclError:
-            achou = False
-        _icones_cache = "nerd" if achou else "ascii"
-    return _icones_cache
+    """Sem fallback de fonte no jgrid, glifo de Nerd Font/emoji vira quadradinho:
+    o padrão seguro é "ascii" (JICONES no ambiente continua vencendo)."""
+    return "ascii"
 
 
 def enable_dpi_awareness():
-    if IS_WINDOWS:  # texto nítido e tamanhos corretos em telas com escala > 100%
-        try:
-            import ctypes
-            try:
-                ctypes.windll.shcore.SetProcessDpiAwareness(1)
-            except Exception:
-                ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+    pass  # mantido por compatibilidade de import; no X11 não há o que fazer
 
 
 def _eh_emoji(c):
@@ -405,20 +378,20 @@ def _celulas(texto):
     return cel
 
 
-class PtyPane(tk.Frame):
-    """Um terminal completo (pty + pyte + Text) dentro de um Frame.
+class PtyPane:
+    """Um terminal completo (pty + pyte + Grade do jgrid) numa janela X11 própria.
 
     exit_mode:
       "close"   -> comportamento clássico do JTerm: processo sai => chama on_close
       "restart" -> processo sai => mostra o código e espera Enter (ou o host) reiniciar
     key_filter(pane, evento) -> True se o host consumiu a tecla (atalhos do JDesk)
-    O processo só é iniciado quando o widget já tem tamanho real (evita pty 24x80 errado).
+    `parent` e `header` são aceitos por compatibilidade, mas ignorados nesta v1
+    (uma janela por Grade, sem cabeçalho de painel do JDesk).
     """
 
     def __init__(self, parent, argv, name="JShell", cwd=None, env_extra=None, header=False,
                  exit_mode="close", on_title=None, on_close=None, key_filter=None,
                  on_focus=None, font_size=12):
-        super().__init__(parent, bg=BORDER_IDLE, bd=0, highlightthickness=0)
         self.argv = list(argv)
         self.name = name
         self.cwd = cwd or os.getcwd()
@@ -430,45 +403,17 @@ class PtyPane(tk.Frame):
         self.on_focus = on_focus
 
         self.accent = ACCENTS.get(str(name).lower(), BORDER_FOCUS)
-        self.font = font.Font(family=pick_family(), size=font_size)
-        self.font_bold = self.font.copy()
-        self.font_bold.configure(weight="bold")
-        self.font_italic = self.font.copy()
-        self.font_italic.configure(slant="italic")
-        self.font_bold_italic = self.font_bold.copy()
-        self.font_bold_italic.configure(slant="italic")
-        self.lh_real = 0               # altura real (px) da maior linha com emoji já medida
-        self._medidas_estaveis = 0
-        self._remedir_job = None
-        self.update_metrics()
-
         self.header = None
-        if header:
-            self.header_bar = tk.Frame(self, bg=BORDER_IDLE, bd=0, highlightthickness=0)
-            self.header_bar.pack(fill=tk.X)
-            self.dot = tk.Label(self.header_bar, text=" \u25cf", bg=BORDER_IDLE, fg=self.accent,
-                                font=("TkDefaultFont", 9, "bold"), bd=0, pady=2)
-            self.dot.pack(side=tk.LEFT)
-            self.header = tk.Label(self.header_bar, text=f" {name.upper()} ", bg=BORDER_IDLE,
-                                   fg=HEADER_FG_IDLE, anchor="w", font=("TkDefaultFont", 9, "bold"),
-                                   bd=0, pady=2)
-            self.header.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        self.text = tk.Text(
-            self, bg=DEFAULT_BG, fg=DEFAULT_FG, font=self.font, wrap="none",
-            bd=0, highlightthickness=0, padx=PAD, pady=PAD, insertwidth=0,
-            selectbackground=SELECT_BG, selectforeground=DEFAULT_FG,
-            spacing1=0, spacing2=0, spacing3=0, cursor="xterm", undo=False,
-        )
-        if header:
-            self.text.pack(fill=tk.BOTH, expand=True, padx=2, pady=(0, 2))
-        else:
-            self.text.pack(fill=tk.BOTH, expand=True)
+        self.font_size = font_size
+        self.grade = Grade(name, colunas=88, linhas=30, fonte_pt=font_size,
+                           fg=DEFAULT_FG, bg=DEFAULT_BG, pad=PAD,
+                           classe=("jshell", "JShell"))
+        self.grade.p.sel_bg, self.grade.p.sel_fg = SELECT_BG, DEFAULT_FG
+        self.update_metrics()
 
         # Seleção própria (o "sel" nativo do Tk some quando o Text é redesenhado/rolado):
         # guardada em (linha_absoluta, coluna). linha_absoluta = índice no histórico; as linhas da
         # tela vêm depois (len(history) + y), e esse número não muda quando a linha vai para o histórico.
-        self.text.tag_configure("jsel", background=SELECT_BG, foreground=DEFAULT_FG)
         self.sel_a = None         # início (ou âncora) da seleção
         self.sel_b = None         # fim
         self.sel_drag = False     # botão 1 pressionado
@@ -479,16 +424,11 @@ class PtyPane(tk.Frame):
         self._scan_job = None     # rolagem automática
         self._sel_dirty = False   # precisa repintar a seleção
         self._sel_painted = False
-        self._primary_handler = False
         self._primary_owned = False
-        self._primary_cache = (None, b"")
-        self.tags = {}            # estilo -> nome da tag do Tk
-        self._sixel_label = None  # overlay de imagem Sixel
-        self._sixel_photo = None
+        self._clipboard_texto = ""
         self.style_cache = {}     # (campos do Char, é_cursor) -> estilo
         self.color_cache = {}
         self.line_cache = {}      # linha da tela -> runs atualmente desenhados
-        self.tag_counter = 0
         self.resize_job = None
         self.started = False      # processo já foi iniciado alguma vez
         self.destroyed = False    # painel encerrado de vez
@@ -500,29 +440,48 @@ class PtyPane(tk.Frame):
         self.stop_io = None
         self.queue = queue.Queue(maxsize=128)
         self.write_queue = queue.Queue()
-        self.rows, self.cols = 24, 80
+        self.rows, self.cols = self.grade.linhas, self.grade.colunas
         self._new_emulator()
 
-        self.text.bind("<Key>", self.on_key)
-        self.text.bind("<Button-1>", self.on_press)
-        self.text.bind("<Double-Button-1>", self.on_double)
-        self.text.bind("<Triple-Button-1>", self.on_triple)
-        self.text.bind("<B1-Motion>", self.on_drag)
-        self.text.bind("<ButtonRelease-1>", self.on_release)
-        self.text.bind("<B1-Leave>", lambda e: "break")   # sem a rolagem automática nativa do Tk
-        self.text.bind("<B1-Enter>", lambda e: "break")
-        self.text.bind("<Button-2>", self.on_middle)
-        self.text.bind("<Button-3>", self.on_right_click)
-        self.text.bind("<ButtonRelease-2>", lambda e: self.mouse_release(e, 1))
-        self.text.bind("<ButtonRelease-3>", lambda e: self.mouse_release(e, 2))
-        self.text.bind("<B2-Motion>", lambda e: self.mouse_motion(e, 1))
-        self.text.bind("<B3-Motion>", lambda e: self.mouse_motion(e, 2))
-        self.text.bind("<Motion>", lambda e: self.mouse_motion(e, None))
-        self.text.bind("<MouseWheel>", self.on_wheel)
-        self.text.bind("<Button-4>", self.on_wheel)
-        self.text.bind("<Button-5>", self.on_wheel)
-        self.text.bind("<Configure>", self.on_configure)
-        self.text.bind("<FocusIn>", self._focus_in)
+        g = self.grade
+        g.ligar("tecla", self.on_key)
+        g.ligar("press1", self.on_press)
+        g.ligar("duplo1", self.on_double)
+        g.ligar("triplo1", self.on_triple)
+        g.ligar("arrasto1", self.on_drag)
+        g.ligar("solta1", self.on_release)
+        g.ligar("press2", self.on_middle)
+        g.ligar("press3", self.on_right_click)
+        g.ligar("solta2", lambda e: self.mouse_release(e, 1))
+        g.ligar("solta3", lambda e: self.mouse_release(e, 2))
+        g.ligar("arrasto2", lambda e: self.mouse_motion(e, 1))
+        g.ligar("arrasto3", lambda e: self.mouse_motion(e, 2))
+        g.ligar("mov", lambda e: self.mouse_motion(e, None))
+        g.ligar("roda", self.on_wheel)
+        g.ligar("tamanho", self.on_configure)
+        g.ligar("foco", self._focus_in)
+        g.ligar("fechar", self._fechar_janela)
+        g.ligar("selecao_perdida", self._selecao_perdida)
+
+    # timers no formato que o resto do painel já usava (after/after_cancel do Tk)
+    def after(self, ms, fn, *args):
+        return self.grade.depois(ms, fn, *args)
+
+    def after_cancel(self, tid):
+        self.grade.cancelar(tid)
+
+    def after_idle(self, fn):
+        return self.grade.depois(1, fn)
+
+    def _fechar_janela(self, _e):
+        if self.on_close:
+            self.on_close(self)
+        else:
+            self.shutdown()
+
+    def _selecao_perdida(self, e):
+        if getattr(e, "nome", None) == "PRIMARY":
+            self._primary_lost()
 
     # ── ciclo de vida do processo ──
     def _new_emulator(self):
@@ -537,7 +496,6 @@ class PtyPane(tk.Frame):
         self.cur_forma, self.cur_pisca, self.cur_on = "block", False, True
         self._cur_pos = None
         self._blink_job = getattr(self, "_blink_job", None)    # não perde o timer ao reiniciar o emulador
-        self._cur_widget = getattr(self, "_cur_widget", None)
         self.sel_a = self.sel_b = self._anchor = self._origin = None
         self.sel_drag = False
         self.reset_text_lines()
@@ -563,7 +521,8 @@ class PtyPane(tk.Frame):
         except Exception as exc:
             self.pty = None
             if self.exit_mode == "close":
-                messagebox.showerror("JTerminal", f"Não foi possível iniciar:\n{' '.join(self.argv)}\n\n{exc!r}")
+                print(f"JTerminal: não foi possível iniciar {' '.join(self.argv)}: {exc!r}",
+                      file=sys.stderr)
                 if self.on_close:
                     self.on_close(self)
                 return
@@ -609,36 +568,29 @@ class PtyPane(tk.Frame):
             return
         self.destroyed = True
         if self._blink_job is not None:
-            try:
-                self.after_cancel(self._blink_job)
-            except (tk.TclError, ValueError):
-                pass
+            self.after_cancel(self._blink_job)
             self._blink_job = None
         self.kill_process()
-        try:
-            self.destroy()
-        except tk.TclError:
-            pass
+        self.grade.sair()
 
     # ── foco / visibilidade / aparência ──
     def focus_text(self):
-        self.text.focus_set()
+        try:
+            from Xlib import X
+            self.grade.janela.set_input_focus(X.RevertToParent, X.CurrentTime)
+            self.grade.d.flush()
+        except Exception:
+            pass
 
     def _focus_in(self, _e):
         if self.on_focus:
             self.on_focus(self)
 
     def set_active(self, active):
-        bg = self.accent if active else BORDER_IDLE
-        self.configure(bg=bg)
-        if self.header:
-            self.header_bar.configure(bg=bg)
-            self.dot.configure(bg=bg, fg=HEADER_FG_FOCUS if active else self.accent)
-            self.header.configure(bg=bg, fg=HEADER_FG_FOCUS if active else HEADER_FG_IDLE)
+        pass  # sem cabeçalho/borda de painel nesta v1
 
     def set_header(self, text):
-        if self.header:
-            self.header.configure(text=f" {text} ")
+        pass
 
     def set_visible(self, visible):
         if visible == self.visible:
@@ -651,17 +603,15 @@ class PtyPane(tk.Frame):
 
     # ── tamanho / fonte ──
     def update_metrics(self):
-        self.cw = max(1, self.font.measure("0"))
-        self.lh = max(1, self.font.metrics("linespace"))
+        self.cw = max(1, self.grade.p.cw)
+        self.lh = max(1, self.grade.p.ch)
 
     def calc_size(self):
-        w = self.text.winfo_width() - 2 * PAD
-        h = self.text.winfo_height() - 2 * PAD
-        return max(5, h // max(self.lh, self.lh_real)), max(20, w // self.cw)
+        return max(5, self.grade.linhas), max(20, self.grade.colunas)
 
     def reset_text_lines(self):
-        self.text.delete("1.0", "end")
-        self.text.insert("1.0", "\n" * (self.rows - 1))
+        for y in range(self.rows):
+            self.grade.desenhar_linha(y, [])
         self.line_cache.clear()
         self.screen.dirty.update(range(self.rows))
 
@@ -669,9 +619,8 @@ class PtyPane(tk.Frame):
         if self.destroyed:
             return
         if not self.started:
-            if self.text.winfo_width() > 60 and self.text.winfo_height() > 40:
-                self.started = True
-                self.after_idle(self.start_process)
+            self.started = True
+            self.after_idle(self.start_process)
             return
         if self.resize_job:
             self.after_cancel(self.resize_job)
@@ -769,19 +718,17 @@ class PtyPane(tk.Frame):
         s.dirty.update(range(rows))
 
     def zoom(self, delta):
-        size = max(FONT_MIN, min(FONT_MAX, int(self.font.cget("size")) + delta))
-        for f in (self.font, self.font_bold, self.font_italic, self.font_bold_italic):
-            f.configure(size=size)
+        self.font_size = max(FONT_MIN, min(FONT_MAX, self.font_size + delta))
+        self.grade.mudar_fonte(self.font_size)  # dispara "tamanho"; o apply abaixo já resolve
         self.update_metrics()
-        self.lh_real = 0  # a fonte mudou: a altura real precisa ser medida de novo
-        self._medidas_estaveis = 0
         self.apply_resize(force=True)
 
     def set_title(self, title):
+        self.grade.titulo(title or self.name)
         if self.on_title:
             try:
                 self.on_title(self, title)
-            except tk.TclError:
+            except Exception:
                 pass
 
     # ── threads de E/S (uma dupla por processo; 'stop' invalida threads antigas) ──
@@ -867,26 +814,10 @@ class PtyPane(tk.Frame):
 
     # ── emulação ──
     def _sixel_clear(self):
-        if self._sixel_label is not None:
-            self._sixel_label.destroy()
-            self._sixel_label = None
-            self._sixel_photo = None
+        pass  # Sixel fora da v1 jgrid: a sequência é consumida e nada é desenhado
 
     def _sixel_show(self, body):
-        img = decode_sixel(body)
-        if img is None:
-            return
-        try:
-            from PIL import ImageTk
-            photo = ImageTk.PhotoImage(img)
-        except Exception:
-            return
-        self._sixel_clear()
-        label = tk.Label(self.text, image=photo, bd=0, highlightthickness=0)
-        label.place(x=PAD + self.screen.cursor.x * self.cw,
-                    y=PAD + self.screen.cursor.y * self.lh)
-        label.lift()
-        self._sixel_label, self._sixel_photo = label, photo
+        pass
 
     def feed(self, data):
         if self.pending:
@@ -1021,30 +952,6 @@ class PtyPane(tk.Frame):
         return (fg, bg, bool(ch.bold), bool(ch.italics),
                 bool(ch.underscore), bool(ch.strikethrough))
 
-    def tag_for(self, key):
-        if key == DEFAULT_KEY:
-            return ""
-        name = self.tags.get(key)
-        if name:
-            return name
-        fg, bg, bold, italic, under, strike = key
-        self.tag_counter += 1
-        name = f"s{self.tag_counter}"
-        f = {(False, False): self.font, (True, False): self.font_bold,
-             (False, True): self.font_italic, (True, True): self.font_bold_italic}[(bold, italic)]
-        self.text.tag_configure(name, foreground=fg, background=bg, font=f,
-                                underline=under, overstrike=strike)
-        self.tags[key] = name
-        return name
-
-    def flush_tags(self):
-        """Muitos estilos distintos (ex.: degradês truecolor) deixam o Text lento: recomeça."""
-        for name in self.tags.values():
-            self.text.tag_delete(name)
-        self.tags.clear()
-        self.line_cache.clear()
-        self.screen.dirty.update(range(self.screen.lines))
-
     def line_runs(self, line, columns, cx=-1):
         """Converte uma linha do pyte em [(estilo, texto), ...]."""
         runs = []
@@ -1076,51 +983,17 @@ class PtyPane(tk.Frame):
         return self.line_runs(s.buffer[y], s.columns, cx)
 
     def draw_runs(self, y, runs):
-        if self.line_cache.get(y) == runs:  # nada mudou: não mexe no widget
+        if self.line_cache.get(y) == runs:  # nada mudou: não mexe na grade
             return
         self.line_cache[y] = runs
         self._sel_dirty = True
-        self.text.delete(f"{y + 1}.0", f"{y + 1}.end")
-        if runs:
-            args = []
-            for key, chunk in runs:
-                args.append(chunk)
-                args.append(self.tag_for(key))
-            self.text.insert(f"{y + 1}.0", *args)  # uma única chamada Tcl por linha
-            self._medir_linha(y, runs)
-
-    def _medir_linha(self, y, runs):
-        """O Tk deixa a linha mais alta quando ela tem um glifo de fonte de fallback (emoji).
-        Se o terminal assumisse a altura da fonte base, as últimas linhas ficariam cortadas
-        (e isso varia com o zoom). Medimos a altura real e recalculamos as linhas que cabem."""
-        if not self.visible or self._medidas_estaveis >= 8:
-            return
-        if not any(_eh_emoji(c) for _, t in runs for c in t):
-            return
-        try:
-            info = self.text.dlineinfo(f"{y + 1}.0")
-        except tk.TclError:
-            return
-        if not info:
-            return
-        h, base = info[3], max(self.lh, self.lh_real)
-        if base < h <= base * 2:
-            self.lh_real, self._medidas_estaveis = h, 0
-            if self._remedir_job is None:
-                self._remedir_job = self.after(30, self._reaplicar)
-        else:
-            self._medidas_estaveis += 1
-
-    def _reaplicar(self):
-        self._remedir_job = None
-        if not self.destroyed:
-            self.apply_resize(force=True)
+        self.grade.desenhar_linha(y, runs)
 
     def safe_render(self):
         try:
             self.render()
         except Exception:
-            # estado de tags/linhas inconsistente: redesenha tudo do zero
+            # estado de linhas inconsistente: redesenha tudo do zero
             try:
                 self.line_cache.clear()
                 self.screen.dirty.update(range(self.screen.lines))
@@ -1132,9 +1005,6 @@ class PtyPane(tk.Frame):
         if self.destroyed:
             return
         s = self.screen
-        if len(self.tags) > MAX_TAGS:
-            self.flush_tags()
-
         if self.offset:  # visualizando o histórico
             s.dirty.clear()
             n = len(self.history)
@@ -1156,24 +1026,16 @@ class PtyPane(tk.Frame):
                 if 0 <= y < s.lines:
                     self.draw_runs(y, self.live_runs(y))
 
-        if self._sel_dirty:   # o Text apaga tags de linhas redesenhadas: pinta a seleção de novo
+        if self._sel_dirty:
             self._apply_selection()
-        if self.text.yview()[0] != 0.0:  # o Text nunca deve rolar sozinho
-            self.text.yview_moveto(0)
         self._atualizar_cursor()
 
     # ── cursor: barra/sublinhado e piscar (DECSCUSR) ──
     def _esconder_cursor(self):
-        w = self._cur_widget
-        if w is not None:
-            try:
-                w.place_forget()
-            except tk.TclError:
-                pass
+        self.grade.cursor(0, 0, None)
 
     def _atualizar_cursor(self):
-        """Barra e sublinhado são uma faixa fina por cima do Text; o bloco é a célula invertida.
-        Qualquer falha aqui só apaga o cursor decorativo: nunca derruba o terminal."""
+        """Barra e sublinhado são desenhados pelo jgrid; o bloco é a célula invertida."""
         try:
             cur = self.screen.cursor
             pos = (cur.x, cur.y)
@@ -1181,29 +1043,13 @@ class PtyPane(tk.Frame):
                 self._cur_pos = pos
                 self.cur_on = True
             ativo = not self.destroyed and self.visible and not self.offset and not cur.hidden
-            if not ativo:
-                self._esconder_cursor()
-                return
-            if self.cur_forma == "block":
-                self._esconder_cursor()
-            elif not self.cur_on:
-                self._esconder_cursor()
+            if ativo and self.cur_forma in ("bar", "underline") and self.cur_on:
+                self.grade.cursor(cur.x, cur.y, self.cur_forma)
             else:
-                caixa = self.text.bbox(f"{cur.y + 1}.0")
-                if not caixa:
-                    self._esconder_cursor()
-                else:
-                    if self._cur_widget is None:
-                        self._cur_widget = tk.Frame(self.text, bd=0, highlightthickness=0, bg=DEFAULT_FG)
-                    x, y, _w, h = caixa
-                    x = PAD + cur.x * self.cw
-                    if self.cur_forma == "bar":
-                        self._cur_widget.place(x=x, y=y, width=2, height=h)
-                    else:
-                        self._cur_widget.place(x=x, y=y + h - 2, width=self.cw, height=2)
+                self._esconder_cursor()
             if self.cur_pisca and self._blink_job is None:
                 self._blink_job = self.after(BLINK_MS, self._piscar)
-        except (tk.TclError, AttributeError):
+        except Exception:
             pass
 
     def _piscar(self):
@@ -1216,8 +1062,8 @@ class PtyPane(tk.Frame):
             y = self.screen.cursor.y
             self.line_cache.pop(y, None)
             self.screen.dirty.add(y)
-            self.safe_render()             # redesenha a linha do cursor e atualiza a faixa
-        except (tk.TclError, AttributeError):
+            self.safe_render()
+        except Exception:
             pass
         if not self.destroyed and self.cur_pisca and self._blink_job is None:
             self._blink_job = self.after(BLINK_MS, self._piscar)
@@ -1353,7 +1199,7 @@ class PtyPane(tk.Frame):
         return linha, col
 
     def mouse_press(self, e, botao):
-        self.text.focus_set()
+        self.focus_text()
         self._mouse_down = botao
         self._mouse_cell = self.mouse_send(botao, e)
         return "break"
@@ -1416,15 +1262,8 @@ class PtyPane(tk.Frame):
 
     def _pos_from_event(self, x, y):
         """(linha_absoluta, coluna) sob o ponteiro, limitado à área visível."""
-        try:
-            row = int(self.text.index(f"@{x},{y}").split(".")[0]) - 1
-        except (tk.TclError, ValueError):
-            row = 0
+        row = int((y - PAD) // self.lh)
         row = max(0, min(self.rows - 1, row))
-        if y < 0:
-            row = 0
-        elif y >= self.text.winfo_height():
-            row = self.rows - 1
         col = max(0, min(self.cols - 1, int((x - PAD) // self.cw)))
         return (self._abs_base() + row, col)
 
@@ -1468,12 +1307,8 @@ class PtyPane(tk.Frame):
         self._release_primary()
 
     def _release_primary(self):
-        if self._primary_owned:
-            self._primary_owned = False
-            try:
-                self.text.selection_clear(selection="PRIMARY")
-            except tk.TclError:
-                pass
+        self.grade.largar("PRIMARY")   # larga a posse de verdade (só se ainda formos o dono)
+        self._primary_owned = False
 
     def _sel_shift(self, d):
         """O histórico perdeu (ou ganhou) linhas no começo: ajusta as linhas absolutas."""
@@ -1490,35 +1325,23 @@ class PtyPane(tk.Frame):
     def _apply_selection(self):
         self._sel_dirty = False
         r = self._sel_range()
-        if r is None and not self._sel_painted:
+        if r is None:
+            if self._sel_painted:
+                self.grade.selecao({})
+                self._sel_painted = False
             return
-        t = self.text
-        try:
-            t.tag_remove("jsel", "1.0", "end")
-            self._sel_painted = False
-            if r is None:
-                return
-            (r0, c0), (r1, c1) = r
-            base = self._abs_base()
-            for y in range(self.rows):
-                i = base + y
-                if i < r0:
-                    continue
-                if i > r1:
-                    break
-                runs = self.line_cache.get(y)
-                cel = _celulas("".join(tx for _, tx in runs)) if runs else []
+        (r0, c0), (r1, c1) = r
+        base = self._abs_base()
+        faixas = {}
+        for y in range(self.rows):
+            i = base + y
+            if r0 <= i <= r1:
                 a = c0 if i == r0 else 0
-                ini = f"{y + 1}.{sum(len(c) for c in cel[:a])}"
-                if i == r1:
-                    fim = f"{y + 1}.{sum(len(c) for c in cel[:c1 + 1])}"
-                else:
-                    fim = f"{y + 1}.end"
-                t.tag_add("jsel", ini, fim)
-            t.tag_raise("jsel")   # acima das cores de fundo do programa
-            self._sel_painted = True
-        except tk.TclError:
-            pass
+                b = min(c1, self.cols - 1) if i == r1 else self.cols - 1
+                if a <= b:
+                    faixas[y] = (a, b)
+        self.grade.selecao(faixas)
+        self._sel_painted = bool(faixas)
 
     def selection_text(self):
         r = self._sel_range()
@@ -1545,7 +1368,7 @@ class PtyPane(tk.Frame):
     def on_press(self, e):
         if self.mouse_app(e):
             return self.mouse_press(e, 0)
-        self.text.focus_set()
+        self.focus_text()
         self._ptr = (e.x, e.y)
         pos = self._pos_from_event(e.x, e.y)
         self.sel_drag = True
@@ -1572,7 +1395,7 @@ class PtyPane(tk.Frame):
             # ja foi enviado por on_press. Enviar de novo duplicaria o clique
             # para o programa (ele detecta o duplo pelo intervalo entre presses).
             return "break"
-        self.text.focus_set()
+        self.focus_text()
         self._ptr = (e.x, e.y)
         pos = self._pos_from_event(e.x, e.y)
         self.sel_drag = True
@@ -1610,7 +1433,7 @@ class PtyPane(tk.Frame):
         self._sel_refresh()
 
     def _scroll_speed(self):
-        y, h = self._ptr[1], self.text.winfo_height()
+        y, h = self._ptr[1], self.grade.p.alt
         step = max(1, self.lh)
         if y < 0:
             return min(6, 1 + int(-y) // step)       # acima da janela: rola para o histórico
@@ -1647,28 +1470,11 @@ class PtyPane(tk.Frame):
     def _publish_primary(self):
         if not self.has_selection():
             return
-        try:
-            if not self._primary_handler:
-                self.text.selection_handle(self._primary_chunk, selection="PRIMARY")
-                self._primary_handler = True
-            self.text.selection_own(selection="PRIMARY", command=self._primary_lost)
-            self._primary_owned = True
-        except tk.TclError:
-            pass
-
-    def _primary_chunk(self, offset, length):
-        off, n = int(offset), int(length)
-        if off == 0 or self._primary_cache[0] is None:
-            self._primary_cache = (True, self.selection_text().encode("utf-8"))
-        data = self._primary_cache[1]
-        end = min(len(data), off + n)
-        while off < end < len(data) and (data[end] & 0xC0) == 0x80:   # não corta um caractere ao meio
-            end -= 1
-        return data[off:end].decode("utf-8", "ignore")
+        self.grade.dono("PRIMARY", self.selection_text)
+        self._primary_owned = True
 
     def _primary_lost(self):
         self._primary_owned = False
-        self._primary_cache = (None, b"")
         if not self.sel_drag:
             self._sel_clear()
 
@@ -1677,22 +1483,16 @@ class PtyPane(tk.Frame):
         texto = self.selection_text()
         if not texto:
             return
-        self.clipboard_clear()
-        self.clipboard_append(texto)
+        self._clipboard_texto = texto
+        self.grade.dono("CLIPBOARD", lambda: self._clipboard_texto)
         self._sel_clear()
 
     def paste(self, _event=None, primary=False):
-        data = None
-        if primary:
-            try:
-                data = self.text.selection_get(selection="PRIMARY")
-            except tk.TclError:
-                data = None
+        data = self.grade.colar("PRIMARY") if primary else None
         if not data:
-            try:
-                data = self.clipboard_get()
-            except tk.TclError:
-                return "break"
+            data = self.grade.colar("CLIPBOARD")
+        if not data:
+            return "break"
         data = data.replace("\r\n", "\n").replace("\r", "\n").replace("\x1b", "")
         data = data.replace("\n", "\r")
         if MODE_BRACKETED_PASTE in self.screen.mode:
@@ -1704,11 +1504,11 @@ class PtyPane(tk.Frame):
 
 # ── Pump: um único ciclo que divide o orçamento de tempo entre os painéis ────
 class Pump:
-    def __init__(self, root, get_panes):
-        self.root = root
+    def __init__(self, grade, get_panes):
+        self.grade = grade
         self.get_panes = get_panes
         self.running = True
-        root.after(BUSY_MS, self.tick)
+        grade.depois(BUSY_MS, self.tick)
 
     def stop(self):
         self.running = False
@@ -1726,36 +1526,24 @@ class Pump:
         except Exception:
             pass
         if self.running:
-            try:
-                self.root.after(BUSY_MS if busy else IDLE_MS, self.tick)
-            except tk.TclError:
-                pass
+            self.grade.depois(BUSY_MS if busy else IDLE_MS, self.tick)
 
 
 # ── Janela única (comportamento original do JTerm) ───────────────────────────
 class JTerminal:
-    def __init__(self, root, argv):
-        self.root = root
-        root.title("JShell")
-        root.geometry("900x580")
-        root.minsize(300, 150)
-        root.configure(bg=DEFAULT_BG)
-
-        self.pane = PtyPane(root, argv, name="JShell", exit_mode="close",
-                            on_title=lambda p, t: root.title(t or "JShell"),
+    def __init__(self, argv):
+        self.pane = PtyPane(None, argv, name="JShell", exit_mode="close",
                             on_close=lambda p: self.close())
-        self.pane.pack(fill=tk.BOTH, expand=True)
-        self.pane.focus_text()
-        self.pump = Pump(root, lambda: [self.pane])
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.pump = Pump(self.pane.grade, lambda: [self.pane])
+
+    def run(self):
+        self.pane.started = True
+        self.pane.start_process()
+        self.pane.grade.executar()
 
     def close(self):
         self.pump.stop()
         self.pane.shutdown()
-        try:
-            self.root.destroy()
-        except tk.TclError:
-            pass
 
 
 def main():
@@ -1763,11 +1551,7 @@ def main():
         argv = sys.argv[1:]
     else:
         argv = [sys.executable, os.path.join(BASE_DIR, "JShell.py")]
-
-    enable_dpi_awareness()
-    root = tk.Tk()
-    JTerminal(root, argv)
-    root.mainloop()
+    JTerminal(argv).run()
 
 
 if __name__ == "__main__":
