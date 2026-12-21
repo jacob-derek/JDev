@@ -766,7 +766,7 @@ class JWM:
         agora = time.monotonic()
         if agora - self._ultimo_aviso < 1.0:
             return
-        if not (APP_DIR / "JToast.py").is_file() or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        if not (APP_DIR / "jcore" / "JToast.py").is_file() or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
             return
         self._ultimo_aviso = agora
         threading.Thread(target=_enviar_toast, args=(titulo, corpo), daemon=True).start()
@@ -777,7 +777,7 @@ class JWM:
         passarinhos cobre a troca (mesmo protocolo cortina/pronto do jwm-session; JBIRDS=0 desliga)."""
         if self._recarga is not None:
             return
-        script = APP_DIR / "jbirds.py"
+        script = APP_DIR / "jcore" / "jbirds.py"
         if os.environ.get("JBIRDS", "1").strip() != "0" and script.is_file():
             try:
                 JDEV_CACHE.mkdir(parents=True, exist_ok=True)
@@ -1813,7 +1813,7 @@ class JWM:
         birds = None
         if os.environ.get("JBIRDS", "1").strip() != "0":
             try:
-                script = APP_DIR / "jbirds.py"
+                script = APP_DIR / "jcore" / "jbirds.py"
                 if script.is_file():
                     birds = subprocess.Popen([sys.executable, str(script), "--saida"])
                     birds.wait(timeout=1.5)

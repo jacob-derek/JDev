@@ -27,12 +27,12 @@ except ImportError:
     jipc = None
 
 try:  # brilho dos monitores via xrandr (opcional)
-    import jbrilho
+    import jcore.jbrilho as jbrilho
 except ImportError:
     jbrilho = None
 
 try:  # motor bash (opcional): sem ele o JShell continua funcionando como antes
-    import jbash
+    import jcore.jbash as jbash
 except ImportError:
     jbash = None
 

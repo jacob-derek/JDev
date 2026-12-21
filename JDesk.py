@@ -524,7 +524,7 @@ def main():
     # Tk tenha processado o primeiro desenho (incluindo os painéis do workspace 1).
     def sinalizar_pronto():
         try:
-            from jbirds import PRONTO
+            from jcore.jbirds import PRONTO
             os.makedirs(os.path.dirname(PRONTO), exist_ok=True)
             with open(PRONTO, "w", encoding="utf-8") as pronto:
                 pronto.write("JDesk pronto\n")

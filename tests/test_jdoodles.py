@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jcat
-import jdoodles as d
+import jcore.jcat as jcat
+import jcore.jdoodles as d
 
 
 class T(unittest.TestCase):

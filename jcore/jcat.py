@@ -3,12 +3,12 @@
 
 É UMA janela só (com o formato do gato, via extensão SHAPE do X11), então nunca existem dois gatos.
 Precisa de python-xlib (o JWM já exige). Roda em segundo plano:
-    python3 jcat.py            (o jwm-session chama; some da JBar o gatinho embutido)
-    python3 jcat.py --agora    não espera o JDev terminar de carregar
+    python3 jcore/jcat.py            (o jwm-session chama; some da JBar o gatinho embutido)
+    python3 jcore/jcat.py --agora    não espera o JDev terminar de carregar
     JCAT=0 desliga   JGATO_SKIN=cinza|gatinha   JGATO_ESCALA=3 muda o tamanho
 Botão esquerdo = carinho (coração).  Botão DIREITO = pega no colo: ela fica pendurada, vai com o mouse
 e, ao soltar, cai até o chão mais próximo.
-Outros programas fazem coração na gata com:   import jcat; jcat.avisar("coracao")
+Outros programas fazem coração na gata com:   import jcore.jcat as jcat; jcat.avisar("coracao")
 """
 from __future__ import annotations
 

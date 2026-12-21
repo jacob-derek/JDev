@@ -6,8 +6,8 @@
   3. quando o JDesk avisa (~/.cache/jdev/pronto), a cortina se desfaz em blocos e um bando de
      passarinhos atravessa o desktop já montado. Uma travessia só.
 
-    python3 jbirds.py             tela cheia (clique pula)
-    python3 jbirds.py --sem-ui    o jwm-session cria o `pronto` (teto de 6 s)
+    python3 jcore/jbirds.py             tela cheia (clique pula)
+    python3 jcore/jbirds.py --sem-ui    o jwm-session cria o `pronto` (teto de 6 s)
     JBIRDS=0                      desliga (no jwm-session)
 """
 from __future__ import annotations

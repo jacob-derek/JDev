@@ -6,8 +6,8 @@ Fala o protocolo de notificações do desktop (org.freedesktop.Notifications, D-
 `notify-send` ou uma biblioteca de notificação do sistema (Firefox, Telegram, Discord...) passa por
 aqui e aparece como um cartão no canto inferior direito do monitor principal.
 
-  python3 JToast.py            sobe o serviço (precisa de:  pip install jeepney)
-  python3 JToast.py --demo     mostra cartões de exemplo, sem D-Bus (testa só o visual)
+  python3 jcore/JToast.py            sobe o serviço (precisa de:  pip install jeepney)
+  python3 jcore/JToast.py --demo     mostra cartões de exemplo, sem D-Bus (testa só o visual)
   notify-send "Oi" "corpo"     (pacote libnotify) manda uma notificação de teste
 
 No cartão: ícone/foto do app, título, texto, botões de ação (ex.: "Responder"), barra de tempo

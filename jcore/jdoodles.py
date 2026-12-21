@@ -5,8 +5,8 @@
   vagalumes   à noite (19h-5h): pontinhos que piscam devagar flutuando pela tela
   fantasma    às 3h da manhã: aparece, acena e sobe (e avisa pelo JToast)
 
-    python3 jdoodles.py                      roda em segundo plano (o jwm-session chama)
-    python3 jdoodles.py --teste borboleta    força um: borboleta | vagalume | fantasma
+    python3 jcore/jdoodles.py                      roda em segundo plano (o jwm-session chama)
+    python3 jcore/jdoodles.py --teste borboleta    força um: borboleta | vagalume | fantasma
     JDOODLES=0 desliga   JDOODLES_ESCALA=4 tamanho   JDOODLES_RARIDADE=1.0 (2 = metade das borboletas)
 Precisa de python-xlib e do jcat.py (usa o mesmo esquema de janela com formato do gato).
 """
@@ -18,7 +18,7 @@ import random
 import sys
 import time
 
-import jcat
+import jcore.jcat as jcat
 
 CACHE = jcat.CACHE
 DIA_FANTASMA = os.path.join(CACHE, "fantasma-dia")
@@ -313,7 +313,7 @@ def rodar(forcar: str | None = None) -> int:
             fant = Fantasma((W, H), e)
             jf = Janela(FANT_L * e, FANT_A * e, CORES_FANTASMA)
             try:
-                import jhello
+                import jcore.jhello as jhello
                 jhello.notificar("Buuu 👻", "são 3h da manhã... vai dormir", 5000)
             except Exception:        # o aviso é só um extra
                 pass

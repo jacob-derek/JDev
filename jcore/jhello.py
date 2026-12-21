@@ -2,8 +2,8 @@
 """jhello - o JDev te recebe: balão de boas-vindas no login e um aviso discreto quando um app do JDev abre.
 
 Fala com o JToast pelo D-Bus (qualquer servidor de notificação serve). Roda em segundo plano:
-    python3 jhello.py            fica de olho nos apps (jwm-session chama)
-    python3 jhello.py --teste    só manda o "bem-vindo" e sai
+    python3 jcore/jhello.py            fica de olho nos apps (jwm-session chama)
+    python3 jcore/jhello.py --teste    só manda o "bem-vindo" e sai
     JHELLO=0   desliga tudo     JHELLO_APPS=0   só o bem-vindo     JDEV_NOME=Jacob   como te chamar
 """
 from __future__ import annotations

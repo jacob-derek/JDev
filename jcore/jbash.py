@@ -20,7 +20,7 @@ Como funciona
   * Sem bash (ou se algo falhar) `Motor.iniciar()` devolve False e o JShell cai no
     comportamento antigo: cada programa continua funcionando sozinho.
 
-Roda sozinho para teste:  python3 jbash.py 'echo oi; cd /tmp; pwd'
+Roda sozinho para teste:  python3 jcore/jbash.py 'echo oi; cd /tmp; pwd'
 """
 from __future__ import annotations
 

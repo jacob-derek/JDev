@@ -7,7 +7,7 @@ sessão (quedas do JDesk/JBar, erros do JWM, picom/JToast que não subiram,
 erros do Xorg, arquivos do JDev sem commit, processos que sobraram).
 
 Uso (o start-jwm monta os argumentos sozinho):
-    jtxau.py --duracao 7540 --codigo 0 \
+    jcore/jtxau.py --duracao 7540 --codigo 0 \
              --desde-jwm 12345 --desde-sessao 678 --desde-xorg 90
 Os --desde-* são os tamanhos dos logs antes da sessão começar: só o que foi
 escrito durante ESTA sessão entra no resumo.
@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-AQUI = Path(__file__).resolve().parent
+AQUI = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
 LOG_JWM = CACHE / "jwm.log"
 LOG_SESSAO = CACHE / "jwm-session.log"

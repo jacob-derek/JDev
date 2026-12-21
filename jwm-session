@@ -66,12 +66,12 @@ case "${JCOMPOSITOR:-tpc}" in
 esac
 
 # Abertura com os passarinhos
-if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jbirds.py" ]; then
+if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jcore/jbirds.py" ]; then
     PRONTO="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/pronto"
     CORTINA="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/cortina"
     mkdir -p "$(dirname "$PRONTO")" && rm -f "$PRONTO" "$CORTINA"
-    case " $* " in *" --no-ui "*) python3 "$HERE/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
-        *) python3 "$HERE/jbirds.py" >> "$LOG" 2>&1 & ;;
+    case " $* " in *" --no-ui "*) python3 "$HERE/jcore/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
+        *) python3 "$HERE/jcore/jbirds.py" >> "$LOG" 2>&1 & ;;
     esac
     i=0   # espera a cortina subir (no máximo 2 s) antes de mexer em monitor/wallpaper
     while [ ! -f "$CORTINA" ] && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i+1)); done
@@ -90,28 +90,28 @@ if [ -f "$HERE/jwm-layout" ]; then
 fi
 
 # Brilho dos monitores (gravado por `brilho`): reaplica depois do layout, que pode zerar o xrandr.
-if [ -f "$HERE/jbrilho.py" ]; then
-    python3 "$HERE/jbrilho.py" restaurar >> "$LOG" 2>&1 || true
+if [ -f "$HERE/jcore/jbrilho.py" ]; then
+    python3 "$HERE/jcore/jbrilho.py" restaurar >> "$LOG" 2>&1 || true
 fi
 
 # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
 case " $* " in *" --no-ui "*) ;; *)
     # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
-    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        python3 "$HERE/jhello.py" >> "$LOG" 2>&1 &
+    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jcore/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        python3 "$HERE/jcore/jhello.py" >> "$LOG" 2>&1 &
     fi ;;
 esac
 
 # Notificações (JToast): opcional. Sem o jeepney ou sem barramento, só registra no log e segue.
-if [ -f "$HERE/JToast.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && python3 -c 'import jeepney' >/dev/null 2>&1; then
-    python3 "$HERE/JToast.py" >> "$LOG" 2>&1 &
+if [ -f "$HERE/jcore/JToast.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && python3 -c 'import jeepney' >/dev/null 2>&1; then
+    python3 "$HERE/jcore/JToast.py" >> "$LOG" 2>&1 &
 else
     printf '%s %s\n' "$(date '+%F %T')" "JToast não iniciado (sem D-Bus de sessão ou sem jeepney)" >> "$LOG" 2>/dev/null || true
 fi
 
 # Doodles de borboleta, vagalumes e fantasma!
-if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
-    python3 "$HERE/jdoodles.py" >> "$LOG" 2>&1 &
+if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jcore/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
+    python3 "$HERE/jcore/jdoodles.py" >> "$LOG" 2>&1 &
 fi
 
 # Ponte Muzi -> JToast (MUZI=0 desliga)

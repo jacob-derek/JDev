@@ -5,8 +5,8 @@ import tempfile
 import unittest
 
 from tests import _paths  # noqa: F401
-import JToast
-from JToast import Gerente
+import jcore.JToast as JToast
+from jcore.JToast import Gerente
 
 
 class TestLimparTexto(unittest.TestCase):

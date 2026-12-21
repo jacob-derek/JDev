@@ -8,7 +8,7 @@ from unittest import mock
 
 from tests import _paths  # noqa: F401  (ajusta o sys.path)
 
-import jbrilho
+import jcore.jbrilho as jbrilho
 
 VERBOSE = """Screen 0: minimum 320 x 200, current 1600 x 900, maximum 16384 x 16384
 VGA-1 connected primary 1600x900+0+0 (0x4b) normal (normal left inverted right x axis y axis) 443mm x 249mm

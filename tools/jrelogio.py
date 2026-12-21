@@ -327,7 +327,7 @@ def rodar(rapido: bool = False, sem_borda: bool = False, pos: str | None = None,
             if timer and not avisado["ok"] and agora - inicio >= timer:
                 avisado["ok"] = True
                 try:
-                    import jhello
+                    import jcore.jhello as jhello
                     jhello.notificar("Tempo! ⏳", "a areia acabou", 8000)
                 except Exception:       # o aviso é só um extra
                     pass

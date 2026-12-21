@@ -2,10 +2,10 @@
 
 Funciona em qualquer monitor (VGA, HDMI, DP) porque mexe no gama da saída, não no painel: serve
 para PC de mesa, onde não existe /sys/class/backlight. O valor de cada saída fica gravado em
-~/.config/jdev/brilho.json e é reaplicado no começo da sessão (`python3 jbrilho.py restaurar`).
+~/.config/jdev/brilho.json e é reaplicado no começo da sessão (`python3 jcore/jbrilho.py restaurar`).
 
 Brilho em porcentagem: 100 = normal, mínimo MINIMO (abaixo disso a tela some e o usuário se perde).
-Uso: python3 jbrilho.py [valor|+n|-n] [saida]
+Uso: python3 jcore/jbrilho.py [valor|+n|-n] [saida]
 """
 from __future__ import annotations
 
