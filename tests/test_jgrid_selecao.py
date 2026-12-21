@@ -11,9 +11,27 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from Xlib import X, Xatom, display  # noqa: E402
-from Xlib.protocol import event as xevent  # noqa: E402
+try:
+    from Xlib import X, Xatom, display  # noqa: E402
+    from Xlib.protocol import event as xevent  # noqa: E402
+except ImportError:
+    X = Xatom = display = xevent = None
 from jcore.jgrid import Grade  # noqa: E402
+
+
+def display_disponivel():
+    """Pula também DISPLAY definido mas inválido, e ambientes sem python-xlib."""
+    if not os.environ.get("DISPLAY") or display is None:
+        return False
+    d = None
+    try:
+        d = display.Display()
+        return True
+    except Exception:
+        return False
+    finally:
+        if d is not None:
+            d.close()
 
 
 class Externo:
@@ -66,22 +84,44 @@ class Externo:
                     self.d.flush()
             time.sleep(0.005)
 
+    def fechar(self):
+        try:
+            self.w.destroy()
+            self.d.sync()
+        finally:
+            self.d.close()
 
-@unittest.skipUnless(os.environ.get("DISPLAY"), "sem $DISPLAY: o jgrid precisa de um servidor X")
+
+@unittest.skipUnless(display_disponivel(), "sem um $DISPLAY X acessível e python-xlib")
 class Selecao(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.g = Grade("teste selecao", 30, 5)
         cls.perdidas = []
-        cls.g.ligar("selecao_perdida", lambda e: cls.perdidas.append(e.nome))
-        threading.Thread(target=cls.g.executar, daemon=True).start()
-        time.sleep(0.6)
+        cls.perdida = threading.Event()
+        cls.g.ligar("selecao_perdida", lambda e: (cls.perdidas.append(e.nome), cls.perdida.set()))
+        cls.thread = threading.Thread(target=cls.g.executar, daemon=True)
+        cls.thread.start()
+        pronto = threading.Event()
+        cls.g.depois(0, pronto.set)
+        if not pronto.wait(2):
+            cls.g.sair()
+            cls.thread.join(timeout=1)
+            raise RuntimeError("o laço de eventos do jgrid não iniciou")
         cls.x = Externo()
 
     @classmethod
     def tearDownClass(cls):
         cls.g.sair()
-        time.sleep(0.2)
+        cls.thread.join(timeout=1)
+        cls.x.fechar()
+
+    def setUp(self):
+        self.g.largar("CLIPBOARD")
+        self.g.largar("PRIMARY")
+        self.x.toma("CLIPBOARD", "estado inicial")
+        self.x.toma("PRIMARY", "estado inicial")
+        self.perdida.clear()
 
     def no_loop(self, fn):
         """Roda fn na thread do laço de eventos do jgrid (como o JTerm faz) e devolve o resultado."""
@@ -106,7 +146,7 @@ class Selecao(unittest.TestCase):
         self.perdidas.clear()
         self.no_loop(lambda: self.g.dono("PRIMARY", lambda: "texto velho do terminal"))
         self.x.toma("PRIMARY", "do-firefox")
-        time.sleep(0.3)
+        self.assertTrue(self.perdida.wait(1), "SelectionClear não chegou ao callback")
         self.assertIn("PRIMARY", self.perdidas, "SelectionClear não chegou ao callback")
         achou = []
         t = threading.Thread(target=lambda: (time.sleep(0.05), self.x.serve(0.8)))
@@ -117,11 +157,11 @@ class Selecao(unittest.TestCase):
 
     def test_4_largar_nao_rouba_de_outro_dono(self):
         self.x.toma("PRIMARY", "do-firefox")
-        time.sleep(0.2)
         self.no_loop(lambda: self.g.largar("PRIMARY"))      # não somos donos: não pode fazer nada
         t = threading.Thread(target=lambda: self.x.serve(0.5))
         t.start()
         d2 = Externo()
+        self.addCleanup(d2.fechar)
         texto, _ = d2.pede("PRIMARY")
         t.join()
         self.assertEqual(texto, "do-firefox")

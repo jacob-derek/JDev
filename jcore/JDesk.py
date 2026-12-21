@@ -39,6 +39,7 @@ import os
 import queue
 import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox
 
 import jcore.jipc as jipc

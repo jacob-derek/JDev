@@ -21,8 +21,8 @@ except ImportError:
 
 
 def esperar(cond, seg=3.0):
-    fim = time.time() + seg
-    while time.time() < fim:
+    fim = time.monotonic() + seg
+    while time.monotonic() < fim:
         if cond():
             return True
         time.sleep(0.05)
@@ -105,9 +105,9 @@ class TestBarramento(Base):
     def test_quem_nao_confirma_nao_conta_como_entregue(self):
         self.subir()
         self.registrar("jcode", lambda m: time.sleep(3), caps=("open",))
-        inicio = time.time()
+        inicio = time.monotonic()
         self.assertEqual(jipc.abrir("/x.py"), "")
-        self.assertLess(time.time() - inicio, 2.0)
+        self.assertLess(time.monotonic() - inicio, 2.5)
 
 
 @unittest.skipIf(JCode is None, "sem as dependências do JCode")

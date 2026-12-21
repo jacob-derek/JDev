@@ -1,8 +1,11 @@
 """Testes do núcleo do JToast (sem Tk e sem D-Bus)."""
 import json
+import importlib
 import os
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 from tests import _paths  # noqa: F401
 import jcore.JToast as JToast
@@ -22,6 +25,17 @@ class TestLimparTexto(unittest.TestCase):
     def test_tipos_estranhos(self):
         self.assertEqual(JToast.limpar_texto(None, 10), "")
         self.assertEqual(JToast.limpar_texto(123, 10), "123")
+
+
+class TestTemaReload(unittest.TestCase):
+    def test_interface_recarrega_jcore_jtheme(self):
+        import jcore.jtheme as tema
+        ui = object.__new__(JToast.Interface)
+        ui.fontmod = types.SimpleNamespace(families=lambda: [], Font=lambda **kwargs: kwargs)
+        ui._fontes_antigas = []
+        with mock.patch.object(importlib, "reload", wraps=importlib.reload) as recarregar:
+            ui._carregar_tema(recarregar=True)
+        recarregar.assert_called_once_with(tema)
 
 
 class TestGerente(unittest.TestCase):

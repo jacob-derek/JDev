@@ -2,6 +2,8 @@
 import os
 import sys
 import unittest
+import importlib
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
@@ -55,6 +57,12 @@ class TestDock(unittest.TestCase):
     def test_easing(self):
         self.assertEqual((d.suavizar(0), d.suavizar(1), d.suavizar(2)), (0, 1, 1))
         self.assertGreater(d.suavizar(0.5), 0.8)
+
+    def test_carregar_tema_recarrega_modulo_do_pacote(self):
+        import jcore.jtheme as tema
+        with mock.patch.object(importlib, "reload", wraps=importlib.reload) as recarregar:
+            d.carregar_tema()
+        recarregar.assert_called_once_with(tema)
 
 
 if __name__ == "__main__":

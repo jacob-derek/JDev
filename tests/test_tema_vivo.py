@@ -232,6 +232,18 @@ class TestJwmPublicaContador(unittest.TestCase):
                 classe._write_state(falso)
             self.assertEqual(json.loads(alvo.read_text())["tema_rev"], 7)
 
+    def test_jwm_recarrega_o_modulo_de_tema_do_pacote(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            import jcore.JWM as JWM
+        falso = types.SimpleNamespace(
+            clients={}, _pix_cache={}, _anim={}, tema_rev=0,
+            _color=lambda cor: cor, _set_border=lambda _c: None,
+            dpy=types.SimpleNamespace(flush=lambda: None),
+            _write_state=lambda: None, _avisar=lambda *_args: None)
+        with mock.patch.object(JWM.importlib, "reload", wraps=importlib.reload) as recarregar:
+            JWM.JWM._aplicar_tema(falso)
+        recarregar.assert_called_once_with(JWM._T)
+
 
 if __name__ == "__main__":
     unittest.main()
