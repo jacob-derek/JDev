@@ -58,9 +58,10 @@ try:
 except ImportError:
     jtheme = None
 
-BASE_DIR = Path(__file__).resolve().parent
-JCODE = BASE_DIR / "JCode.py"
-JFILES = BASE_DIR / "JFiles.py"
+BASE_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = Path(__file__).resolve().parent
+JCODE = APP_DIR / "JCode.py"
+JFILES = APP_DIR / "JFiles.py"
 JCLASS = next((c for c in (BASE_DIR / "tools" / "JClass" / "JClass.py", BASE_DIR / "JClass" / "JClass.py")
                if c.is_file()), BASE_DIR / "tools" / "JClass" / "JClass.py")
 HISTORICO = Path.home() / ".jshell_history"

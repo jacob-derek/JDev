@@ -1344,7 +1344,7 @@ class JWM:
         if self._lotado():
             self._aviso_cheio()
             return
-        jterm = APP_DIR / "JTerm.py"
+        jterm = APP_DIR / "jcore" / "JTerm.py"
         if jterm.is_file():
             self.launch([sys.executable, str(jterm)])
             return
@@ -1372,7 +1372,7 @@ class JWM:
             log.error("Nenhum gerenciador de arquivos encontrado; instale Thunar/PCManFM ou xdg-utils")
 
     def launch_runner(self) -> None:
-        runner = APP_DIR / "JRun.py"
+        runner = APP_DIR / "jcore" / "JRun.py"
         if runner.is_file():
             self.launch([sys.executable, str(runner)])
         else:

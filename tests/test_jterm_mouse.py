@@ -4,7 +4,7 @@ import unittest
 from tests import _paths  # noqa: F401
 
 try:
-    import JTerm
+    import jcore.JTerm as JTerm
 except Exception:  # sem pyte/tkinter no ambiente de teste
     JTerm = None
 

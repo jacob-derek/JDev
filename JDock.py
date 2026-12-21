@@ -554,7 +554,7 @@ class JDock:
                 self.x11.focar(wid, self.janelas[wid][1])
         elif tipo == "canto":
             try:
-                subprocess.Popen([sys.executable, str(AQUI / "JRun.py")], cwd=str(Path.home()),
+                subprocess.Popen([sys.executable, str(AQUI / "jcore" / "JRun.py")], cwd=str(Path.home()),
                                  start_new_session=True, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError as exc:

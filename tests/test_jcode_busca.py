@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from tests import _paths  # noqa: F401
-import JCode
+import jcore.JCode as JCode
 from jcore import jcursor
 
 

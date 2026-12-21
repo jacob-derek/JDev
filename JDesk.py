@@ -43,7 +43,9 @@ from tkinter import messagebox
 
 import jcore.jipc as jipc
 from JBar import Metrics, StatusBar, adjust_volume, brilho, em_thread, toggle_mute
-from JTerm import ALT_MASK, BASE_DIR, DESK_BG, Pump, PtyPane, enable_dpi_awareness
+from jcore.JTerm import ALT_MASK, DESK_BG, Pump, PtyPane, enable_dpi_awareness
+
+BASE_DIR = str(Path(__file__).resolve().parent)
 
 try:
     from JSlides import SlidesPane
@@ -85,7 +87,7 @@ def achar(nome):
     stem = os.path.splitext(nome)[0]
     candidatos = [  # a subpasta vem primeiro: JDev/JClass/JClass.py vence um JClass.py solto na raiz
         os.path.join(BASE_DIR, stem, nome),
-        os.path.join(BASE_DIR, nome),
+        os.path.join(BASE_DIR, "jcore", nome),
         os.path.join(BASE_DIR, "tools", stem, nome),
         os.path.join(BASE_DIR, "tools", nome),
     ]

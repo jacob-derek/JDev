@@ -2,7 +2,7 @@
 import unittest
 
 from tests import _paths  # noqa: F401
-import JCode
+import jcore.JCode as JCode
 
 
 class TestLimparEspacos(unittest.TestCase):

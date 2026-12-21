@@ -39,7 +39,7 @@ if "prompt_toolkit" not in sys.modules:
         _stub()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
-import JFiles as F  # noqa: E402
+import jcore.JFiles as F  # noqa: E402
 
 
 class Fake:

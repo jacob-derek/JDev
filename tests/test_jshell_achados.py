@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import _paths  # noqa: F401
-import JShell
+import jcore.JShell as JShell
 
 
 class TestCompletion(unittest.TestCase):

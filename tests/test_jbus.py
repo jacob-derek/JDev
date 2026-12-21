@@ -15,7 +15,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
 import jcore.jipc as jipc  # noqa: E402
 try:
-    import JCode
+    import jcore.JCode as JCode
 except ImportError:
     JCode = None
 

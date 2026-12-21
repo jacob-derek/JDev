@@ -131,7 +131,7 @@ python3 jcore/jtheme.py show         # mostra as cores no terminal
 python3 jcore/jtheme.py set gruvbox  # grava a escolha em ~/.config/jdev/theme
 ```
 
-Vale na próxima sessão. Para testar só uma vez: `JTHEME=dawn python3 JShell.py`.
+Vale na próxima sessão. Para testar só uma vez: `JTHEME=dawn python3 jcore/JShell.py`.
 O `jtheme.py` é opcional: sem ele ao lado, cada programa usa o Tokyo Night embutido.
 
 ### Wallpaper

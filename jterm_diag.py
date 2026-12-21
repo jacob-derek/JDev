@@ -41,7 +41,7 @@ def main():
     if not os.environ.get("DISPLAY"):
         sys.exit("jterm_diag: sem DISPLAY. Rode dentro do JWM/X (ou do JTerm).")
     try:
-        from JTerm import pick_family
+        from jcore.JTerm import pick_family
     except Exception as exc:  # noqa: BLE001
         sys.exit(f"jterm_diag: não consegui importar o JTerm ({exc})")
     try:

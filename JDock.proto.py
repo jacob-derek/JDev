@@ -73,11 +73,11 @@ except ImportError:
 # classe: pedaço da WM_CLASS/título que marca o app como aberto (pontinho + clique foca).
 PADRAO = [
     {"nome": "JTerm",    "icone": "term",   "cor": "green",  "classe": "jterm",
-     "comando": ["{python}", "{jdev}/JTerm.py"]},
+     "comando": ["{python}", "{jdev}/jcore/JTerm.py"]},
     {"nome": "JFiles",   "icone": "pasta",  "cor": "yellow", "classe": "jfiles",
-     "comando": ["{python}", "{jdev}/JFiles.py"]},
+     "comando": ["{python}", "{jdev}/jcore/JFiles.py"]},
     {"nome": "JCode",    "icone": "codigo", "cor": "blue",   "classe": "jcode",
-     "comando": ["{python}", "{jdev}/JCode.py"]},
+     "comando": ["{python}", "{jdev}/jcore/JCode.py"]},
     {"nome": "JBrowser", "icone": "globo",  "cor": "cyan",   "classe": "jbrowser",
      "comando": ["{python}", "{jdev}/tools/jbrowser/jbrowser.py"]},
     {"nome": "JSprites", "icone": "sprite", "cor": "purple", "classe": "jsprites",
@@ -85,7 +85,7 @@ PADRAO = [
     {"nome": "JPlayer",  "icone": "musica", "cor": "red",    "classe": "jplayer",
      "comando": ["{python}", "{jdev}/tools/JPlayer.py"]},
     {"nome": "JRun",     "icone": "grade",  "cor": "focus",  "classe": "",
-     "comando": ["{python}", "{jdev}/JRun.py"]},
+     "comando": ["{python}", "{jdev}/jcore/JRun.py"]},
 ]
 ICONES = ("term", "pasta", "codigo", "globo", "sprite", "musica", "xadrez", "grade", "generico")
 
