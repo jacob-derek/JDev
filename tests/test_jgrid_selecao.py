@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Teste do protocolo de seleção do jgrid (CLIPBOARD/PRIMARY) contra um cliente X externo.
-Precisa de $DISPLAY; abre uma janelinha do jgrid por ~2 s. NÃO simula teclado nem mouse.
+Precisa de $DISPLAY (sem ele a classe é pulada); abre uma janelinha do jgrid por ~2 s.
+NÃO simula teclado nem mouse.
 Uso: python3 test_jgrid_selecao.py"""
 import os
 import sys
@@ -9,10 +10,6 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-if not os.environ.get("DISPLAY"):
-    print("sem $DISPLAY: nada a testar")
-    sys.exit(0)
 
 from Xlib import X, Xatom, display  # noqa: E402
 from Xlib.protocol import event as xevent  # noqa: E402
@@ -70,6 +67,7 @@ class Externo:
             time.sleep(0.005)
 
 
+@unittest.skipUnless(os.environ.get("DISPLAY"), "sem $DISPLAY: o jgrid precisa de um servidor X")
 class Selecao(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

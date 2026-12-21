@@ -6,6 +6,7 @@
                                       modo seletor (é como o Firefox escolhe arquivo; ver jfiles-picker)
 
 A lógica que não depende de tela mora em jfcore.py (testada em tests/test_jfcore.py).
+Códigos de saída: 0 ok (no seletor: escolheu), 1 seletor cancelado, 3 sem terminal.
 """
 from __future__ import annotations
 
@@ -62,6 +63,7 @@ CAP_E = getattr(jstatus, "CAP_E", "")
 CAP_D = getattr(jstatus, "CAP_D", "")
 RAMO = getattr(jstatus, "RAMO", "")
 JCODE = Path(__file__).resolve().parent / "JCode.py"
+MSG_SEM_TERMINAL = "JFiles: sem terminal (a entrada padrão não é um terminal). Rode dentro do JTerm ou de outro terminal."
 MIDIA = jfcore.EXT_IMAGEM | {".svg", ".mp4", ".mkv", ".webm", ".avi", ".mov",
                              ".mp3", ".flac", ".ogg", ".wav", ".m4a", ".opus"}
 
@@ -1143,6 +1145,13 @@ def _ao_receber(msg):  # thread do jipc: só sinaliza; quem mexe na lista é o l
         refresh_pedido.set()
 
 
+def _tem_terminal() -> bool:
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):     # stdin fechado ou ausente
+        return False
+
+
 def rodar_shell(cmd: str, arquivos: list[str]):
     print(f"\n$ {cmd}\n")
     try:
@@ -1157,6 +1166,9 @@ def rodar_shell(cmd: str, arquivos: list[str]):
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if "--help" in argv or "-h" in argv:
+        print(__doc__)
+        return 0
     S.opts = jfcore.ler_argumentos(argv)
     S.recentes = jfcore.recentes_ler()
     pasta, destacar = jfcore.ponto_de_partida(S.opts.inicio, Path.cwd())
@@ -1169,13 +1181,20 @@ def main(argv=None) -> int:
         jipc.registrar("jfiles")
 
     try:
+        if not _tem_terminal():    # o `finally` abaixo ainda grava a escolha vazia no modo seletor
+            print(MSG_SEM_TERMINAL, file=sys.stderr)
+            return 3
         while True:
             S.recentes = jfcore.recentes_ler()
             atualizar_lista(destacar)
             destacar = None
             if S.opts.pick and S.opts.salvar is not None and S.modo == "normal" and S.resultado is None:
                 abrir_prompt("salvar", "Salvar como", S.opts.salvar or "")
-            app.run(pre_run=iniciar_vigia)
+            try:
+                app.run(pre_run=iniciar_vigia)
+            except EOFError:           # o terminal sumiu no meio (ex.: janela do JTerm fechada)
+                print(MSG_SEM_TERMINAL, file=sys.stderr)
+                return 3
 
             if S.externo:
                 cmd, arquivos = S.externo

@@ -8,6 +8,10 @@ CLIPBOARD e PRIMARY.
 
 Dependências:  pip install python-xlib pillow     (fontes via fontconfig: fc-match / fc-list)
 
+    python3 jgrid.py            janela de demonstração (Ctrl+Q fecha)
+    python3 jgrid.py --help     esta ajuda
+Códigos de saída da demonstração: 0 ok, 2 argumento desconhecido, 3 sem display (ou python-xlib ausente).
+
 Uso resumido:
     g = Grade("JShell", colunas=100, linhas=30, fonte_pt=12, fg="#a9b1d6", bg="#1a1b26", pad=8)
     g.ligar("tecla", fn)               # fn(evento) -> verdadeiro = consumiu
@@ -42,6 +46,10 @@ import traceback
 import unicodedata
 
 from PIL import Image, ImageDraw, ImageFont
+
+class JGridErro(Exception):
+    """Falha do jgrid com mensagem pronta para o usuário (sem display, sem python-xlib)."""
+
 
 PT_PARA_PX = 96 / 72
 EMOJI_PX = 109      # as fontes de emoji coloridas (bitmap) só abrem neste tamanho
@@ -456,9 +464,18 @@ class _Xkb:
 class Grade:
     def __init__(self, titulo="JGrid", colunas=80, linhas=24, fonte_pt=12,
                  fg="#a9b1d6", bg="#1a1b26", pad=8, classe=("jgrid", "JGrid")):
-        from Xlib import X, Xatom, Xutil, display as xdisplay
-        self.X, self.Xatom, self.Xutil = X, Xatom, Xutil
-        self.d = xdisplay.Display()
+        try:
+            from Xlib import X, Xatom, Xutil, display as xdisplay
+        except ImportError as exc:
+            raise JGridErro("python-xlib não está instalado (pip install python-xlib)") from exc
+        if not os.environ.get("DISPLAY"):
+            raise JGridErro("sem display: a variável DISPLAY não está definida (rode dentro de uma sessão X11)")
+        try:
+            self.X, self.Xatom, self.Xutil = X, Xatom, Xutil
+            self.d = xdisplay.Display()
+        except Exception as exc:
+            raise JGridErro(f"não consegui abrir o display X ({os.environ['DISPLAY']}): "
+                            f"{type(exc).__name__}: {exc}") from exc
         scr = self.d.screen()
         self.p = Pintor(colunas, linhas, fonte_pt, fg, bg, pad)
         self.cb, self._timers, self._tid = {}, [], 0
@@ -818,8 +835,20 @@ class Grade:
         ev.requestor.send_event(resp)
 
 
-if __name__ == "__main__":   # demo: mostra o que chega de teclado; Ctrl+Q fecha
-    g = Grade("jgrid demo", 64, 14)
+def main(argv=None) -> int:
+    """Demonstração: mostra o que chega de teclado; Ctrl+Q fecha. Argumentos são tratados antes de abrir o display."""
+    args = sys.argv[1:] if argv is None else argv
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
+    if args:
+        print(f"jgrid: argumento desconhecido: {args[0]} (use --help)", file=sys.stderr)
+        return 2
+    try:
+        g = Grade("jgrid demo", 64, 14)
+    except JGridErro as exc:
+        print(f"jgrid: {exc}", file=sys.stderr)
+        return 3
     FG, BG = g.p.fg, g.p.bg
     estilo = lambda fg=FG, bg=BG, n=0, i=0, s=0, r=0: (fg, bg, n, i, s, r)
     g.desenhar_linha(0, [(estilo("#7aa2f7", n=1), "JGRID"), (estilo(), "  Ctrl+Q fecha")])
@@ -840,3 +869,8 @@ if __name__ == "__main__":   # demo: mostra o que chega de teclado; Ctrl+Q fecha
     g.ligar("tecla", tecla)
     g.ligar("fechar", lambda e: g.sair())
     g.executar()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

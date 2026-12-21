@@ -32,6 +32,8 @@ Seleção com o mouse (guardada em linhas absolutas do histórico, então sobrev
     roda do mouse enquanto arrasta   continua a seleção
     Shift + clique               estende a seleção existente (clique, role, Shift+clique no fim)
     duplo clique / triplo clique palavra / linha
+
+Códigos de saída: 0 ok, 2 flag desconhecida, 3 sem display (ou python-xlib ausente).
 """
 import codecs
 import os
@@ -43,7 +45,7 @@ import threading
 import time
 import unicodedata
 
-from jgrid import Grade
+from jgrid import Grade, JGridErro
 
 import pyte
 
@@ -1546,13 +1548,24 @@ class JTerminal:
         self.pane.shutdown()
 
 
-def main():
-    if len(sys.argv) > 1:
-        argv = sys.argv[1:]
-    else:
-        argv = [sys.executable, os.path.join(BASE_DIR, "JShell.py")]
-    JTerminal(argv).run()
+def main(argv=None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    # só o 1º argumento é do JTerm; o resto pertence ao comando (`JTerm.py ls -h` roda `ls -h`)
+    if args and args[0] in ("--help", "-h"):
+        print(__doc__)
+        return 0
+    if args and args[0].startswith("-"):
+        print(f"JTerm: argumento desconhecido: {args[0]} (use --help)", file=sys.stderr)
+        return 2
+    cmd = args or [sys.executable, os.path.join(BASE_DIR, "JShell.py")]
+    try:
+        terminal = JTerminal(cmd)
+    except JGridErro as exc:
+        print(f"JTerm: {exc}", file=sys.stderr)
+        return 3
+    terminal.run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

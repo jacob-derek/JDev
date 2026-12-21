@@ -565,7 +565,15 @@ def servir(pai: int = 0) -> int:
 
 def main(argv) -> int:
     if argv[:1] == ["barramento"]:
-        return servir(int(argv[2]) if argv[1:2] == ["--pai"] else 0)
+        pai = 0
+        if argv[1:2] == ["--pai"]:
+            valor = argv[2] if len(argv) > 2 else ""
+            # pid_t é de 32 bits: acima disso o os.kill levantaria OverflowError no laço do barramento
+            if not (valor.isascii() and valor.isdigit() and 0 < int(valor) <= 0x7FFFFFFF):
+                print(f"jipc: --pai precisa de um PID inteiro positivo (recebi {valor!r})", file=sys.stderr)
+                return 2
+            pai = int(valor)
+        return servir(pai)
     if argv == ["quem"]:
         if not _pedir({"cmd": "list"}, 0.5).get("ok"):
             print("jbus: barramento desligado")
