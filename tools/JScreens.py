@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -72,7 +71,7 @@ def salvar_config(cfg: dict, caminho: Path | None = None) -> Path:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  Legado do motor xrandr (parse_query, montar_args): so os testes antigos usam; o motor agora e o jcrtc
+#  Saida, tamanho efetivo e foto do estado (o motor e o jcrtc; aqui nao ha parser de xrandr)
 # ══════════════════════════════════════════════════════════════════════════════
 @dataclass
 class Saida:
@@ -89,63 +88,6 @@ class Saida:
     taxa: float | None = None
     modos: dict[str, list[float]] = field(default_factory=dict)   # "1600x900" -> [60.0, 59.9]
     alias: dict[str, str] = field(default_factory=dict)           # "1600x900" -> "1600x900_60.00" (modo criado)
-
-
-_GEOM = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
-_MODO = re.compile(r"^\s+(\d+x\d+)(\S*)\s+(.*)$")
-_TAXA = re.compile(r"^(\d+(?:\.\d+)?)([*+]*)$")
-
-
-def parse_query(texto: str) -> list[Saida]:
-    """Interpreta a saida de `xrandr --query`."""
-    saidas: list[Saida] = []
-    atual: Saida | None = None
-    for linha in texto.splitlines():
-        if not linha.strip() or linha.startswith("Screen"):
-            continue
-        if not linha[0].isspace():
-            tok = linha.split()
-            if len(tok) < 2 or tok[1] not in ("connected", "disconnected"):
-                atual = None
-                continue
-            atual = Saida(nome=tok[0], conectada=tok[1] == "connected")
-            saidas.append(atual)
-            i = 2
-            if i < len(tok) and tok[i] == "primary":
-                atual.primaria = True
-                i += 1
-            if i < len(tok):
-                m = _GEOM.match(tok[i])
-                if m:
-                    atual.ativa = True
-                    atual.w, atual.h, atual.x, atual.y = (int(g) for g in m.groups())
-                    i += 1
-                    if i < len(tok) and tok[i] in ROTACOES:
-                        atual.rotacao = tok[i]
-            continue
-        if atual is None:
-            continue
-        m = _MODO.match(linha)
-        if not m:
-            continue
-        base, sufixo, resto = m.groups()
-        if sufixo.startswith("_"):
-            atual.alias[base] = base + sufixo
-        taxas = atual.modos.setdefault(base, [])
-        for t in resto.split():
-            mt = _TAXA.match(t)
-            if not mt:
-                continue
-            taxa = float(mt.group(1))
-            if taxa not in taxas:
-                taxas.append(taxa)
-            if "*" in mt.group(2):
-                atual.modo, atual.taxa = base, taxa
-    for s in saidas:
-        if s.ativa and s.modo is None and s.w and s.h:      # modo atual sem asterisco: deduz pela geometria
-            w, h = (s.h, s.w) if s.rotacao in ("left", "right") else (s.w, s.h)
-            s.modo = f"{w}x{h}"
-    return saidas
 
 
 def tamanho_efetivo(modo: str | None, rotacao: str) -> tuple[int, int]:
@@ -167,79 +109,6 @@ def config_de_saidas(saidas: list[Saida]) -> dict:
         out[s.nome] = {"ativa": s.ativa, "modo": modo, "taxa": s.taxa, "rotacao": s.rotacao,
                        "x": s.x, "y": s.y, "primaria": s.primaria}
     return {"versao": VERSAO, "saidas": out}
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  xrandr: montar o comando
-# ══════════════════════════════════════════════════════════════════════════════
-def _rot(e: dict) -> str:
-    r = e.get("rotacao", "normal")
-    return r if r in ROTACOES else "normal"
-
-
-def montar_args(cfg: dict, saidas: list[Saida]) -> list[str]:
-    """Argumentos do xrandr (um unico comando, com todas as saidas).
-
-    - monitor da config que nao esta conectado: ignorado
-    - monitor conectado que nao esta na config: vai para a direita, no modo automatico
-    - posicoes sao deslocadas para o canto 0x0 (sem espaco vazio para o mouse escapar)
-    """
-    conectadas = {s.nome: s for s in saidas if s.conectada}
-    cfg_s = cfg.get("saidas", {})
-    ativos: list[tuple[str, dict]] = []
-    desligar: list[str] = []
-    for nome, e in cfg_s.items():
-        if nome not in conectadas:
-            continue
-        if e.get("ativa", True):
-            ativos.append((nome, e))
-        else:
-            desligar.append(nome)
-    extras = [n for n in conectadas if n not in cfg_s]
-    for s in saidas:
-        if not s.conectada and s.ativa:
-            desligar.append(s.nome)
-    if not ativos and not extras:
-        return []
-
-    minx = min((int(e.get("x", 0)) for _, e in ativos), default=0)
-    miny = min((int(e.get("y", 0)) for _, e in ativos), default=0)
-    primaria = next((n for n, e in ativos if e.get("primaria")), None)
-    if primaria is None:
-        primaria = ativos[0][0] if ativos else extras[0]
-
-    args: list[str] = []
-    direita, borda = None, None
-    for nome, e in ativos:
-        s = conectadas[nome]
-        modo, taxa, rot = e.get("modo"), e.get("taxa"), _rot(e)
-        x, y = int(e.get("x", 0)) - minx, int(e.get("y", 0)) - miny
-        args += ["--output", nome]
-        if modo and modo in s.modos:
-            nome_modo = s.alias.get(modo, modo)
-            args += ["--mode", nome_modo]
-            if taxa and nome_modo == modo and any(abs(taxa - r) < 0.05 for r in s.modos[modo]):
-                args += ["--rate", f"{float(taxa):g}"]
-        else:
-            args.append("--auto")
-        args += ["--rotate", rot, "--pos", f"{x}x{y}"]
-        if nome == primaria:
-            args.append("--primary")
-        w, _h = tamanho_efetivo(modo, rot)
-        if borda is None or x + w > borda:
-            direita, borda = nome, x + w
-    for n in extras:
-        args += ["--output", n, "--auto", "--rotate", "normal"]
-        if direita:
-            args += ["--right-of", direita]
-        else:
-            args += ["--pos", "0x0"]
-        if n == primaria:
-            args.append("--primary")
-        direita = n
-    for n in desligar:
-        args += ["--output", n, "--off"]
-    return args
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -651,7 +520,7 @@ class App:
         modos = list(s.modos) if s else []
         if e["modo"] and e["modo"] not in modos:
             modos.insert(0, e["modo"])
-        for extra in MODOS_EXTRA:        # modos comuns que o monitor pode nao anunciar (criados com cvt ao aplicar)
+        for extra in MODOS_EXTRA:        # modos comuns que o monitor pode nao anunciar (o jcrtc cria ao aplicar)
             if extra not in modos:
                 modos.append(extra)
         modos.sort(key=lambda m: -(tamanho_efetivo(m, "normal")[0] * tamanho_efetivo(m, "normal")[1]))

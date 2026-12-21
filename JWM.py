@@ -197,6 +197,7 @@ class JWM:
             "UTF8_STRING", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME",
             "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DIALOG",
             "_NET_WM_WINDOW_TYPE_UTILITY", "_NET_WM_WINDOW_TYPE_SPLASH", "_NET_WM_WINDOW_TYPE_DOCK",
+            "_NET_WM_WINDOW_TYPE_NOTIFICATION",
             "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST",
             "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_CURRENT_DESKTOP",
             "_NET_WM_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_WORKAREA", "_NET_CLOSE_WINDOW",
@@ -495,6 +496,8 @@ class JWM:
         dados = {"pid": os.getpid(), "bar": self.bar_visible and not (self.bar_solo and self._fullscreen_no_primario()),
                  "mode": self.mode, "split": ws.next_orient,
                  "title": (c.title if c else "") or "", "ws": self.current_ws + 1,
+                 # classe da janela focada: o JToast segura a notificação do app que o usuário já está vendo
+                 "wm_class": (c.wm_class if c else "") or "",
                  # para a JBar solo: quantos workspaces, quais têm janelas (0-based) e onde fica a faixa dela
                  "n_ws": len(self.workspaces), "tema_rev": self.tema_rev,
                  "ws_used": [i for i, w in enumerate(self.workspaces) if w.clients]}
@@ -858,10 +861,13 @@ class JWM:
 
     def _ver_dock(self, win) -> None:
         """Dock override-redirect (JDock) não é gerenciado, mas precisa ficar acima das janelas que
-        o arrange() levanta. Reconhece pelo _NET_WM_WINDOW_TYPE_DOCK (ou pelo título) na janela ou nos filhos."""
+        o arrange() levanta. Reconhece pelo _NET_WM_WINDOW_TYPE_DOCK (ou pelo título) na janela ou nos filhos.
+        O cartão do JToast (override-redirect, tipo NOTIFICATION) entra na mesma regra: sem isso ele
+        ficava por baixo de qualquer janela que ganhasse foco."""
+        tipos = (self.a["_NET_WM_WINDOW_TYPE_DOCK"], self.a["_NET_WM_WINDOW_TYPE_NOTIFICATION"])
         try:
             for w in (win, *win.query_tree().children):
-                if self.a["_NET_WM_WINDOW_TYPE_DOCK"] in self._window_types(w) or self._title(w) == "JDock":
+                if any(t in tipos for t in self._window_types(w)) or self._title(w) == "JDock":
                     self.docks.add(win.id)
                     self._subir_docks()
                     return

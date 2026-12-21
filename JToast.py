@@ -29,6 +29,9 @@ Comandos do painel para o JToast: ~/.cache/jtoast-cmd.json  ({"seq", "cmd": limp
 
 Histórico: guarda as últimas HIST_MAX notificações mesmo depois de fecharem, com lida/não lida.
 Não perturbe: não mostra cartão nem toca som, mas guarda no histórico (como não lida); crítica fura.
+Janela em foco: se o app que notificou é o da janela focada (o JWM publica a classe em
+~/.cache/jwm-state.json, campo "wm_class"), a notificação não vira cartão nem som: vai para o histórico
+já como lida. Crítica fura. JTOAST_FOCO=0 desliga. Sem JWM (ou JWM antigo, sem o campo): nada é segurado.
 """
 import glob
 import html
@@ -150,6 +153,24 @@ class Notificacao:
     padrao: bool = False    # o app aceita a ação padrão (clique no cartão)
 
 
+def _norm(texto) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(texto).lower())
+
+
+def e_origem(app, classe) -> bool:
+    """O `app` da notificação é o programa da janela com WM_CLASS `classe`?
+    Compara sem pontuação, por igualdade ou por um conter o outro ("Telegram Desktop" x "telegram-desktop",
+    "Firefox" x "navigator firefox"). Nomes com menos de 4 letras nunca casam (evita falso positivo)."""
+    a = _norm(app)
+    if len(a) < 4:
+        return False
+    for token in str(classe or "").split():
+        t = _norm(token)
+        if len(t) >= 4 and (a == t or a in t or t in a):
+            return True
+    return False
+
+
 def _agrupar_do_ambiente():
     """JTOAST_AGRUPAR: vazio = padrão (navegadores); '*' = todos os apps; 'nenhum' = desliga; ou 'app1,app2'."""
     v = os.environ.get("JTOAST_AGRUPAR", "").strip().lower()
@@ -165,7 +186,8 @@ def _agrupar_do_ambiente():
 class Gerente:
     """Guarda as notificações vivas. Seguro entre threads (D-Bus escreve, a interface lê)."""
 
-    def __init__(self, max_visiveis=MAX_VISIVEIS, max_guardadas=MAX_GUARDADAS, enxurrada=ENXURRADA):
+    def __init__(self, max_visiveis=MAX_VISIVEIS, max_guardadas=MAX_GUARDADAS, enxurrada=ENXURRADA, foco=None):
+        self.foco = foco               # () -> WM_CLASS da janela focada (ou None); None = não segura por foco
         self.max_visiveis = max_visiveis
         self.max_guardadas = max_guardadas
         self.enxurrada = enxurrada
@@ -195,6 +217,7 @@ class Gerente:
         if not resumo and not corpo:
             resumo = "(sem texto)"
         urgencia = urgencia if urgencia in (0, 1, 2) else 1
+        em_foco = urgencia < 2 and self._origem_em_foco(app)     # lido fora do lock (abre um arquivo pequeno)
         expira = self._expiracao(urgencia, timeout_ms, agora)
         duracao = (expira - agora) if expira is not None else 0.0
         with self._lock:
@@ -218,6 +241,12 @@ class Gerente:
             self._registrar(nid, app, resumo, corpo, urgencia, hora)
             self._ultimo_id[app] = nid
             if self.nao_perturbe and urgencia < 2:      # só histórico: sem cartão e sem som
+                self._fechadas.append((nid, MOTIVO_EXPIROU))
+                return nid
+            if em_foco:                     # o usuário já está no app: sem cartão e sem som, entra como lida
+                for r in self._hist:
+                    if r.id == nid:
+                        r.lida = True
                 self._fechadas.append((nid, MOTIVO_EXPIROU))
                 return nid
             self._itens[nid] = Notificacao(nid, app, resumo, corpo, urgencia, agora, expira, 0, duracao,
@@ -378,6 +407,14 @@ class Gerente:
                 self._rev += 1
                 return reg.id
         return None
+
+    def _origem_em_foco(self, app) -> bool:
+        if self.foco is None:
+            return False
+        try:
+            return e_origem(app, self.foco() or "")
+        except Exception:                   # foco é só uma dica: nunca derruba a notificação
+            return False
 
     def _agrupa(self, app) -> bool:
         grupo = self.agrupar if self.agrupar is not None else AGRUPAR_PADRAO
@@ -733,6 +770,33 @@ def escrever_estado(count: int, caminho: Optional[str] = None, extra: Optional[d
         os.replace(tmp, caminho)
     except OSError:
         pass
+
+
+def _jwm_estado_path() -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "jwm-state.json")
+
+
+def foco_do_jwm(caminho: Optional[str] = None) -> Optional[str]:
+    """WM_CLASS (minúscula) da janela focada, lida do estado do JWM. None se não há janela focada, se o JWM
+    não publicou o campo ou se o arquivo é de um JWM que já morreu."""
+    try:
+        with open(caminho or _jwm_estado_path(), encoding="utf-8") as f:
+            dados = json.load(f)
+        pid, classe = dados.get("pid"), dados.get("wm_class")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    if not isinstance(classe, str) or not classe.strip():
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None                         # estado velho: o JWM caiu sem apagar o arquivo
+    except OSError:
+        pass                                # existe, só não é nosso
+    return classe.lower()
 
 
 def _cmd_path() -> str:
@@ -1150,7 +1214,8 @@ def main(argv=None) -> int:
         print(f"JToast {VERSAO}")
         return 0
     demo = "--demo" in argv
-    gerente = Gerente()
+    foco = None if demo or os.environ.get("JTOAST_FOCO", "1") == "0" else foco_do_jwm
+    gerente = Gerente(foco=foco)
     conn = None
     if not demo:
         try:
