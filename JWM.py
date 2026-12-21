@@ -36,8 +36,7 @@ except ImportError as exc:
     raise SystemExit(2) from exc
 
 APP_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(APP_DIR))
-from jtile import Arvore, vizinho  # noqa: E402  (mosaico em árvore)
+from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
     import jrandr  # noqa: E402
 except ImportError:

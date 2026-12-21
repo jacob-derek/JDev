@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from jgrid import resolver_tecla  # noqa: E402
+from jcore.jgrid import resolver_tecla  # noqa: E402
 
 SHIFT, LOCK, CTRL, MOD1, MOD5 = 0x1, 0x2, 0x4, 0x8, 0x80
 Q, W, A, C = 24, 25, 38, 54     # keycodes típicos (ABNT2/pc105)
@@ -74,7 +74,7 @@ def informativo_x_real():
         return
     try:
         from Xlib import display
-        from jgrid import _Xkb
+        from jcore.jgrid import _Xkb
         xkb, d = _Xkb.criar(), display.Display()
         if not xkb:
             print("[X real] libX11/XKB indisponível: o jgrid usaria o plano B")

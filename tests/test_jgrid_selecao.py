@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from Xlib import X, Xatom, display  # noqa: E402
 from Xlib.protocol import event as xevent  # noqa: E402
-from jgrid import Grade  # noqa: E402
+from jcore.jgrid import Grade  # noqa: E402
 
 
 class Externo:

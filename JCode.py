@@ -56,19 +56,19 @@ from prompt_toolkit.lexers import Lexer, PygmentsLexer
 from prompt_toolkit.styles import Style
 
 try:
-    import jstatus
-except ImportError:   # sem o jstatus.py a barra fica mínima
+    from jcore import jstatus
+except ImportError:   # sem jcore.jstatus a barra fica mínima
     jstatus = None
 
 try:
-    import jicons
+    from jcore import jicons
     NERD = jicons.MODO == "nerd"
 except ImportError:
     NERD = False
 
 try:
-    import jcursor
-except ImportError:   # sem o jcursor.py o cursor fica como o terminal quiser
+    from jcore import jcursor
+except ImportError:   # sem jcore.jcursor o cursor fica como o terminal quiser
     jcursor = None
 
 from pygments.lexers import get_lexer_for_filename
@@ -541,7 +541,7 @@ def _perguntar(entrada, saida, titulo: str, opcoes: List[str], atual: int) -> Op
 def executar_setup(entrada=input, saida=print, caminho: Optional[Path] = None) -> bool:
     """Menu de configuração do JCode. True se salvou."""
     if jcursor is None:
-        saida("jcode -setup precisa do jcursor.py (está na pasta do JDev).")
+        saida("jcode -setup precisa de jcore/jcursor.py.")
         return False
     cfg = jcursor.carregar(caminho)
     formas = list(jcursor.FORMAS)

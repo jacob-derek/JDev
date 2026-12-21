@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    import jstatus
+    from jcore import jstatus
 except ImportError:
     jstatus = None
 

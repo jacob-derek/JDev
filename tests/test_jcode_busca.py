@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tests import _paths  # noqa: F401
 import JCode
-import jcursor
+from jcore import jcursor
 
 
 class TestBusca(unittest.TestCase):

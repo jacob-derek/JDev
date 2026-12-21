@@ -8,7 +8,7 @@ programas de tela cheia, cores, setas, cursor, redimensionamento etc.
 
 Dependências:
     pip install pyte python-xlib pillow
-    jgrid.py ao lado deste arquivo (superfície de células X11, sem tkinter)
+    jcore/jgrid.py (superfície de células X11, sem tkinter)
     (prompt_toolkit é dependência do JShell, não deste arquivo)
 
 Versão jgrid (v1): uma janela por terminal, só Linux/X11. O JDesk com vários
@@ -45,13 +45,13 @@ import threading
 import time
 import unicodedata
 
-from jgrid import Grade, JGridErro
+from jcore.jgrid import Grade, JGridErro
 
 import pyte
 
 try:
-    from jcursor import decscusr
-except ImportError:   # sem o jcursor.py o terminal segue com o cursor de bloco fixo
+    from jcore.jcursor import decscusr
+except ImportError:   # sem jcore.jcursor o terminal segue com o cursor de bloco fixo
     def decscusr(_n):
         return "block", False
 

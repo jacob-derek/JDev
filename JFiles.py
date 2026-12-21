@@ -31,7 +31,7 @@ except ImportError:
     jipc = None
 
 try:  # ícones conforme o terminal (JICONES=nerd|emoji|ascii)
-    import jicons
+    from jcore import jicons
 except ImportError:
     jicons = None
 
@@ -41,7 +41,7 @@ except ImportError:
     jtheme = None
 
 try:
-    import jstatus
+    from jcore import jstatus
 except ImportError:
     jstatus = None
 

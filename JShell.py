@@ -36,8 +36,8 @@ try:  # motor bash (opcional): sem ele o JShell continua funcionando como antes
 except ImportError:
     jbash = None
 
-try:  # ícones conforme o terminal (JICONES=nerd|emoji|ascii); sem jicons.py, emojis como sempre
-    from jicons import ARQUIVO, LINK, PASTA, PASTA_ABERTA, icone as _icone_ls
+try:  # ícones conforme o terminal (JICONES=nerd|emoji|ascii); sem jcore.jicons, emojis como sempre
+    from jcore.jicons import ARQUIVO, LINK, PASTA, PASTA_ABERTA, icone as _icone_ls
 except ImportError:
     PASTA, PASTA_ABERTA, ARQUIVO, LINK = "📁", "📂", "📄", "🔗"
     def _icone_ls(nome, tipo="f"):
