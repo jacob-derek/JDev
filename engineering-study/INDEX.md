@@ -1,6 +1,6 @@
 # JDev Engineering Study
 
-This directory contains the staged, source-grounded engineering study of the JDev repository. Component chapters trace actual implementations; integration chapters describe cross-process contracts and end-to-end workflows. Findings distinguish committed-source facts, working-tree facts, and inferences.
+This directory contains the staged, source-grounded engineering study of the JDev repository. Component chapters trace actual implementations; integration chapters describe cross-process contracts and end-to-end workflows. The desktop implementation modules are in `jcore/`; use explicit package imports such as `from jcore import jtheme`, while launchers that execute a file use `jcore/<module>.py`. Session scripts remain outside the package. Findings distinguish current-source facts, historical provenance, and inferences.
 
 ## Recommended reading order
 

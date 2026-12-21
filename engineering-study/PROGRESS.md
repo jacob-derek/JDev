@@ -17,14 +17,14 @@
 
 ## Important discoveries
 
-- The desktop session chain is `start-jwm` → `jwm-session` → `JWM.py`; JWM owns X windows while JDesk separately owns pane workspaces.
+- The desktop session chain is `start-jwm` → `jwm-session` → `jcore/JWM.py`; JWM owns X windows while JDesk separately owns pane workspaces.
 - JTerm is a PTY terminal emulator/widget, not the shell. JShell provides shell interaction and can delegate to persistent Bash.
 - JIPC is authenticated loopback TCP JSON-lines messaging; sender success reflects JDesk’s command-specific dispatch result (for example, a push socket write), not completion in the receiving UI.
 - JWM state JSON is a separate read-only snapshot consumed by JBar; it is distinct from JIPC.
 - JCode’s resident service behavior is specific to its JDesk pane path; other launch paths are ephemeral. Its save path includes external-change and recovery safeguards.
 - JFiles separates UI state from `jfcore`; it can route opens through JIPC and provides portal chooser mode with a file-based result contract.
-- JBar metric sampling is separate from popup controls. The current `jpopup.py` appears to reference undefined `em_thread`/`toggle_mute` names; runtime impact is strongly indicated but not verified in a UI session.
-- `jcat.py` is a small pure animation/state model optionally consumed by JBar; its behavior and integration are covered in the JBar chapter, so it does not warrant a separate program chapter.
+- JBar metric sampling is separate from popup controls. The current `jcore/jpopup.py` appears to reference undefined `em_thread`/`toggle_mute` names; runtime impact is strongly indicated but not verified in a UI session.
+- `jcore/jcat.py` is a small pure animation/state model optionally consumed by JBar; its behavior and integration are covered in the JBar chapter, so it does not warrant a separate program chapter.
 - `start-jwm` help/comments describe `--no-ui` differently from JWM’s actual mode: the current WM starts standalone JBar for `--no-ui`; `--bare` suppresses both JDesk and JBar.
 - JToast starts conditionally with D-Bus/jeepney. Its state file claims a JBar consumer, but no in-repository JBar reader was found.
 - Root CI configuration repeats the root unittest discovery command and omits the separately packaged ChessYou test tree.
@@ -49,4 +49,4 @@ There is no remaining documentation task. The book is ready to be assembled into
 
 ## Working-tree preservation note
 
-Before study output, `git status` showed pre-existing modifications to `JBar.py` and `JBar (2).py`, deletions of `JWM (2).py` and `jtheme (2).py`, and untracked popup source/tests. These were preserved. New study material resides under `engineering-study/` only.
+Before study output, `git status` showed pre-existing modifications to `jcore/JBar.py` and `JBar (2).py`, deletions of `JWM (2).py` and `jtheme (2).py`, and untracked popup source/tests. These were preserved. New study material resides under `engineering-study/` only.

@@ -6,7 +6,7 @@ This guide is a code-navigation map for the architecture documented in the compo
 
 | Symptom | Follow this path |
 |---|---|
-| Desktop does not start | `start-jwm` prerequisite/display selection → `jwm-session` setup log → `JWM.py` X connection/initialization → child launch and `~/.cache/jwm.log`. See [session integration](INTEGRATION/SESSION_AND_DESKTOP_INTEGRATION.md). |
+| Desktop does not start | `start-jwm` prerequisite/display selection → `jwm-session` setup log → `jcore/JWM.py` X connection/initialization → child launch and `~/.cache/jwm.log`. See [session integration](INTEGRATION/SESSION_AND_DESKTOP_INTEGRATION.md). |
 | Window is placed/focused incorrectly | `JWM.manage()` / focus handlers → `Workspace` membership → `_sync_tree()` → `jtile.Arvore.layout()` → JWM `_place()` and stacking. Separate X focus from JDesk pane focus. See [JWM](COMPONENTS/JWM_AND_TILING.md). |
 | Pane has wrong size or output | `JDesk` pane layout → `JTerm.PtyPane` `<Configure>` → `calc_size()` → PTY resize; for missing output follow reader thread → bounded queue → Tk `Pump.tick()` → pyte → dirty-row render. See [JTerm](COMPONENTS/JTERM.md). |
 | Shell key does not work | JTerm host key handling and terminal sequence → JShell prompt_toolkit binding / Bash subprocess policy. Distinguish a terminal’s key encoding from a shell command binding. See [JShell](COMPONENTS/JSHELL_AND_JBASH.md). |
@@ -23,26 +23,26 @@ This order follows state ownership. Do not start with rendering if the data or p
 ### Session and windowing
 
 - `start-jwm`, `jwm-session`, `jwm-layout`, `jwm-wallpaper`: OS/session boundary and child setup.
-- `JWM.py`: X event ownership, clients, workspaces, focus, process launch, and teardown.
-- `jtile.py`: pure split-tree geometry; it should not acquire Xlib responsibilities.
-- `JDesk.py`: desktop composition and pane/workspace lifecycle.
-- `JTerm.py`: reusable terminal emulator/PTY plus standalone window mode.
+- `jcore/JWM.py`: X event ownership, clients, workspaces, focus, process launch, and teardown.
+- `jcore/jtile.py`: pure split-tree geometry; it should not acquire Xlib responsibilities.
+- `jcore/JDesk.py`: desktop composition and pane/workspace lifecycle.
+- `jcore/JTerm.py`: reusable terminal emulator/PTY plus standalone window mode.
 
 ### Interactive applications and their libraries
 
-- `JCode.py`: editor buffer, input bindings, file lifecycle, rendering/status integration.
-- `JFiles.py` + `jfcore.py`: UI/navigation state versus normalized file operations and selection helpers.
-- `JShell.py` + `jbash.py`: interactive shell UI, command dispatch, optional persistent Bash process.
-- `JRun.py` + `jrcore.py`: launcher UI versus search/cache/ranking logic.
-- `JBar.py` + `jpopup.py`: persistent status/metrics versus anchored popups.
-- `JToast.py`: optional D-Bus service and notification policy.
+- `jcore/JCode.py`: editor buffer, input bindings, file lifecycle, rendering/status integration.
+- `jcore/JFiles.py` + `jcore/jfcore.py`: UI/navigation state versus normalized file operations and selection helpers.
+- `jcore/JShell.py` + `jcore/jbash.py`: interactive shell UI, command dispatch, optional persistent Bash process.
+- `jcore/JRun.py` + `jcore/jrcore.py`: launcher UI versus search/cache/ranking logic.
+- `jcore/JBar.py` + `jcore/jpopup.py`: persistent status/metrics versus anchored popups.
+- `jcore/JToast.py`: optional D-Bus service and notification policy.
 
 ### Shared modules and tools
 
-- `jipc.py`: local session command transport.
-- `jtheme.py`, `jwall.py`, `jicons.py`, `jstatus.py`: appearance and status presentation contracts.
-- `jcursor.py`: terminal escape-sequence cursor contract between JCode and JTerm.
-- `jlog.py`: bounded child logs and duplicate suppression.
+- `jcore/jipc.py`: local session command transport.
+- `jcore/jtheme.py`, `jcore/jwall.py`, `jcore/jicons.py`, `jcore/jstatus.py`: appearance and status presentation contracts.
+- `jcore/jcursor.py`: terminal escape-sequence cursor contract between JCode and JTerm.
+- `jcore/jlog.py`: bounded child logs and duplicate suppression.
 - `tools/`: optional applications; inspect each tool’s manifest/import guards before assuming it is installed.
 - `chessyou/`: independently packaged Textual app, with separate dependencies and tests.
 
@@ -78,3 +78,7 @@ This method is derived from recurring implementation patterns in the studies, no
 - New optional application: state its dependencies and launcher path explicitly. The root repository is script-oriented; do not assume the tool is installed as a package.
 
 These are existing seams. Broader packaging, service supervision, or a unified plugin API would require future design work.
+
+## Package imports and runtime reloads
+
+Import moved modules through `jcore`, for example `from jcore import jtheme` or `from jcore.JFiles import ...`. Runtime theme refreshes target the imported `jcore.jtheme` module with `importlib.reload`; script subprocesses use paths under `jcore/`. `jwm-session`, `start-jwm`, `jwm-layout`, `jwm-wallpaper`, and `jfiles-picker` remain at the repository root.

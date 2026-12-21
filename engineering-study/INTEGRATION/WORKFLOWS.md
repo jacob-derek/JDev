@@ -15,7 +15,7 @@ sequenceDiagram
   participant I as JIPC
   S->>L: start X session
   L->>L: D-Bus, layout, cursor, optional picom/JToast
-  L->>W: exec JWM.py
+  L->>W: exec jcore/JWM.py
   W->>D: launch desktop in normal mode
   D->>I: start authenticated local server
   D->>P: launch JFiles / JShell / JCode PTY panes
