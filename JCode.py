@@ -76,7 +76,7 @@ from pygments.util import ClassNotFound
 
 # Paleta: usa o jtheme.py se estiver na mesma pasta; senão, o Tokyo Night embutido abaixo.
 try:
-    import jtheme
+    import jcore.jtheme as jtheme
     _ESTILO = jtheme.estilo_jcode()
     _ESTILO_IDLE = jtheme.estilo_jcode_idle()
 except (ImportError, AttributeError):

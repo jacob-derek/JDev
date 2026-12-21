@@ -13,7 +13,7 @@ from tkinter import messagebox
 import jrcore
 
 try:  # cores do tema (jtheme.py); sem ele ao lado vale o Tokyo Night embutido
-    import jtheme
+    import jcore.jtheme as jtheme
     _t = jtheme.T
     BG, PANEL, FG, BLUE = _t["bg"], _t["bg_hover"], _t["fg_bright"], _t["blue"]
     DIM, SELECT, MUTED = _t["dim"], _t["select"], _t["fg"]

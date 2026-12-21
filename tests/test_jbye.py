@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jbye as b
+import jcore.jbye as b
 
 
 class T(unittest.TestCase):
@@ -33,7 +33,7 @@ class T(unittest.TestCase):
                         self.assertIn(ch, b.CORES, (nome, ch))
 
     def test_gatinha_e_a_da_jbar(self):
-        import jcatsprite
+        import jcore.jcatsprite as jcatsprite
         traducao = str.maketrans({"G": "g", "K": "k", "M": "m", "C": "c", "W": "w",
                                   "F": "f", "Y": "y", "N": "n", "P": "d", "Z": "."})
         esperado = ["." * 16] * 3 + [linha.translate(traducao)

@@ -17,11 +17,11 @@ def _tema():
     import sys
     from pathlib import Path
     for pai in Path(__file__).resolve().parents:
-        if (pai / "jtheme.py").is_file():
+        if (pai / "jcore" / "jtheme.py").is_file():
             if str(pai) not in sys.path:
                 sys.path.insert(0, str(pai))
             try:
-                import jtheme
+                import jcore.jtheme as jtheme
                 return jtheme.T
             except Exception:
                 break

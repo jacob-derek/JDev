@@ -19,7 +19,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-import jcatsprite as jcat
+import jcore.jcatsprite as jcat
 
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "jdev")
 PRONTO = os.path.join(CACHE, "pronto")

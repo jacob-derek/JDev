@@ -69,7 +69,7 @@ WORD_STOP = set("()[]{}<>\"'`,;|&")   # separadores no duplo clique (além de es
 
 # ── Tema Tokyo Night ─────────────────────────────────────────────────────────
 try:  # paleta única do JDev; opcional: sem o jtheme.py ao lado vale o Tokyo Night embutido
-    from jtheme import (ACCENTS, BLUE as _BLUE, BORDER_IDLE, DESK_BG, FG as DEFAULT_FG, HEADER_FG_FOCUS,
+    from jcore.jtheme import (ACCENTS, BLUE as _BLUE, BORDER_IDLE, DESK_BG, FG as DEFAULT_FG, HEADER_FG_FOCUS,
                         HEADER_FG_IDLE, PANE_BG as DEFAULT_BG, SELECT_BG)
 except ImportError:
     DEFAULT_FG, DEFAULT_BG, SELECT_BG = "#a9b1d6", "#1a1b26", "#33467c"
@@ -84,7 +84,7 @@ DEFAULT_KEY = (DEFAULT_FG, DEFAULT_BG, False, False, False, False)
 # A paleta ANSI precisa distinguir preto como TEXTO de preto como FUNDO:
 # usar #15161e para os dois tornava texto ANSI preto quase invisível no fundo #1a1b26.
 try:
-    from jtheme import ANSI_BLACK_BG, ANSI_BLACK_FG, COLOR_NAMES, LIGHT  # paleta ANSI vem do tema
+    from jcore.jtheme import ANSI_BLACK_BG, ANSI_BLACK_FG, COLOR_NAMES, LIGHT  # paleta ANSI vem do tema
 except ImportError:
     LIGHT = False
     ANSI_BLACK_FG = "#7b83a8"       # preto ANSI elevado para uma cor legível em texto

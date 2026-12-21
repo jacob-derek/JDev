@@ -53,7 +53,7 @@ def cores_do_tema(tema=None) -> dict:
     cores = dict(CORES)
     if tema is None:
         try:
-            import jtheme as tema
+            import jcore.jtheme as tema
         except Exception:
             return cores
     mapa = {"bg": "DESK_BG", "caixa": "PILL_BG", "sel": "FOCUS", "sel_texto": "ON_ACCENT",
@@ -94,7 +94,7 @@ def _gatinha():
     Sem o jcatsprite ao lado, vale o gato paozinho desenhado acima.
     """
     try:
-        import jcatsprite
+        import jcore.jcatsprite as jcatsprite
     except Exception:
         return GATO
     traducao = str.maketrans({"G": "g", "K": "k", "M": "m", "C": "c", "W": "w",

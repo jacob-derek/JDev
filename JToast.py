@@ -913,7 +913,7 @@ class Interface:
     def _carregar_tema(self, recarregar=False):
         font = self.fontmod
         try:
-            import jtheme as t
+            import jcore.jtheme as t
             if recarregar:
                 importlib.reload(t)
             self.cores = {"fundo": t.PILL_BG, "linha": t.LINE, "fg": t.FG, "dim": t.DIM,
@@ -934,7 +934,7 @@ class Interface:
     @staticmethod
     def _mtime_tema():
         try:
-            import jtheme as t
+            import jcore.jtheme as t
             arq = t._arquivo()
             return os.path.getmtime(arq) if arq and os.path.exists(arq) else None
         except Exception:

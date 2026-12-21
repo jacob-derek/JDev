@@ -319,11 +319,11 @@ def aquecer():
 
 
 # ── ferramentas e tema ───────────────────────────────────────────────────────────
-RAIZ = Path(__file__).resolve().parent
+RAIZ = Path(__file__).resolve().parent.parent
 
 try:
-    import jtheme
-    from jtheme import (DESK_BG as BAR_BG, PILL_BG, PILL_HOVER, LINE, FG, DIM, FOCUS, CYAN, RED, GREEN,
+    import jcore.jtheme as jtheme
+    from jcore.jtheme import (DESK_BG as BAR_BG, PILL_BG, PILL_HOVER, LINE, FG, DIM, FOCUS, CYAN, RED, GREEN,
                         YELLOW, BLUE, DARK, ON_ACCENT, GAP, PILL_H, BAR_FONT)
 except ImportError:   # sem o jtheme.py ao lado vale o Tokyo Night embutido
     jtheme = None
@@ -353,7 +353,7 @@ def recarregar_paleta(tema=None):
 
 
 try:   # a gatinha é a mesma da JBar (importada, nunca copiada)
-    import jcatsprite as jcat
+    import jcore.jcatsprite as jcat
 except ImportError:
     jcat = None
 
@@ -855,7 +855,7 @@ class PainelCentral(PopupBase):
             lista.append(("tema", "Tema", (self.tema_nome or "").replace("_", " "), None, True, "tema"))
         if achar_script("tools/JGrab.py", "JGrab.py"):
             lista.append(("foto", "Foto", "", None, True, "foto"))
-        if achar_script("jbye.py", "tools/jbye.py"):
+        if achar_script("jcore/jbye.py"):
             lista.append(("energia", "Energia", "", None, True, "energia"))
         return lista
 
@@ -1197,7 +1197,7 @@ class PainelCentral(PopupBase):
                 self.tema_nome = novo
         else:
             alvo = {"telas": ("tools/JScreens.py", "JScreens.py"), "foto": ("tools/JGrab.py", "JGrab.py"),
-                    "energia": ("jbye.py", "tools/jbye.py")}.get(id_)
+                    "energia": ("jcore/jbye.py",)}.get(id_)
             if alvo and abrir_destacado(achar_script(*alvo)):
                 self.after(50, self.fechar)       # a foto não pode sair com o painel na imagem
 

@@ -39,7 +39,7 @@ TEMA_NOME = "tokyonight"
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
 try:
     sys.path.insert(0, str(AQUI))
-    import jtheme
+    import jcore.jtheme as jtheme
     # só aceita cor no formato #rrggbb: um jtheme quebrado não derruba a despedida
     T = {**T, **{k: v for k, v in jtheme.T.items()
                  if k in T and ((k == "label" and isinstance(v, str))

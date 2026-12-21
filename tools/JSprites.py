@@ -69,15 +69,15 @@ def _importar_jtheme():
         return _JTHEME
     _JTHEME_TENTOU = True
     aqui = Path(__file__).resolve().parent
-    candidatos = [aqui, aqui.parent, Path.home() / "JDev"]
+    candidatos = [aqui / "jcore", aqui.parent / "jcore", Path.home() / "JDev" / "jcore"]
     if os.environ.get("JDEV_DIR"):
-        candidatos.insert(0, Path(os.environ["JDEV_DIR"]).expanduser())
+        candidatos.insert(0, Path(os.environ["JDEV_DIR"]).expanduser() / "jcore")
     for pasta in candidatos:
         if (pasta / "jtheme.py").is_file():
             if str(pasta) not in sys.path:
-                sys.path.insert(0, str(pasta))
+                sys.path.insert(0, str(pasta.parent))
             try:
-                import jtheme
+                import jcore.jtheme as jtheme
                 _JTHEME = jtheme
             except Exception:
                 _JTHEME = None

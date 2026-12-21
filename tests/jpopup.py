@@ -38,7 +38,7 @@ import threading
 
 
 try:
-    from jtheme import BAR_BG, PILL_BG, PILL_HOVER, FG, DIM, FOCUS, CYAN, RED, DARK, ON_ACCENT, GAP, PILL_H, BAR_FONT
+    from jcore.jtheme import BAR_BG, PILL_BG, PILL_HOVER, FG, DIM, FOCUS, CYAN, RED, DARK, ON_ACCENT, GAP, PILL_H, BAR_FONT
 except ImportError:
     BAR_BG, PILL_BG, PILL_HOVER = "#13141c", "#1f2335", "#2a2f45"
     FG, DIM, FOCUS, CYAN, RED, DARK, ON_ACCENT = "#a9b1d6", "#565f89", "#b04a67", "#7dcfff", "#f7768e", "#16161e", "#fbe9ef"

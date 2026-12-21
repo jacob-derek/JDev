@@ -268,7 +268,7 @@ def _cores() -> dict:
                   foco="#b04a67", sobre="#fbe9ef", linha="#292e42", verde="#9ece6a", amarelo="#e0af68",
                   vermelho="#f7768e")
     try:
-        import jtheme
+        import jcore.jtheme as jtheme
         t = jtheme.T
         return dict(bg=t["bg"], fundo=t["bg_deep"], painel=t["bg_alt"], hover=t["bg_hover"], fg=t["fg_bright"],
                     dim=t["dim"], foco=t["focus"], sobre=t["on_accent"], linha=t["line"], verde=t["green"],

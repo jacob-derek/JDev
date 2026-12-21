@@ -39,7 +39,7 @@ def carregar_tema() -> bool:
     try:
         sys.path.insert(0, str(AQUI)) if str(AQUI) not in sys.path else None
         import importlib
-        import jtheme
+        import jcore.jtheme as jtheme
         os.environ.pop("JTHEME", None)          # na recarga vale o arquivo do tema, como na JBar
         importlib.reload(jtheme)
         novo = {k: jtheme.T.get(k, v) for k, v in _EMBUTIDO.items()}
@@ -60,7 +60,7 @@ def _tema_mtime():
 
 
 try:
-    import jcatsprite as jcat
+    import jcore.jcatsprite as jcat
 except ImportError:
     jcat = None
 

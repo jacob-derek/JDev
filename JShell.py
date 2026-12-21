@@ -54,7 +54,7 @@ from prompt_toolkit.shortcuts import CompleteStyle
 from prompt_toolkit.styles import Style, merge_styles
 
 try:
-    import jtheme  # paleta compartilhada do JDev (opcional: sem ele vale o Tokyo Night embutido)
+    import jcore.jtheme as jtheme  # paleta compartilhada do JDev (opcional: sem ele vale o Tokyo Night embutido)
 except ImportError:
     jtheme = None
 

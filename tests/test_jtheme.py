@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import _paths  # noqa: F401
-import jtheme
+import jcore.jtheme as jtheme
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 CORES = ("bg_deep", "bg", "bg_alt", "bg_hover", "line", "line2", "select", "fg", "fg_bright", "fg_soft",
@@ -121,7 +121,7 @@ class TestLinhaDeComando(unittest.TestCase):
         e = {**os.environ, "XDG_CONFIG_HOME": self.cfg, "HOME": self.cfg}
         e.pop("JTHEME", None)
         e.update(env)
-        return subprocess.run([sys.executable, str(_paths.RAIZ / "jtheme.py"), *args],
+        return subprocess.run([sys.executable, str(_paths.RAIZ / "jcore" / "jtheme.py"), *args],
                               capture_output=True, text=True, env=e)
 
     def setUp(self):

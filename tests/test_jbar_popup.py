@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from jpopup import grade_mes, mouse_para_percentual, limitar_popup
+from jcore.jpopup import grade_mes, mouse_para_percentual, limitar_popup
 
 
 class TestLogicaPopup(unittest.TestCase):

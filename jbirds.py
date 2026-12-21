@@ -226,7 +226,7 @@ class Cena:
         self.W, self.H = geo.width, geo.height
         self.areas = monitores(self.W, self.H)
         try:
-            import jtheme
+            import jcore.jtheme as jtheme
             bg, fg, destaque = jtheme.DESK_BG, jtheme.FG, jtheme.FOCUS
         except (ImportError, AttributeError):
             bg, fg, destaque = "#13141c", "#c0caf5", "#b04a67"

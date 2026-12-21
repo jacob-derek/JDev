@@ -36,7 +36,7 @@ except ImportError:
     jicons = None
 
 try:
-    import jtheme  # paleta compartilhada do JDev (opcional)
+    import jcore.jtheme as jtheme  # paleta compartilhada do JDev (opcional)
 except ImportError:
     jtheme = None
 

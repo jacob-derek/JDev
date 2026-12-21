@@ -37,7 +37,7 @@ IS_MAC = sys.platform == "darwin"
 
 # Paleta e medidas vêm do jtheme (uma única fonte para JWM, JBar, JTerm e JDesk)
 try:  # opcional: sem o jtheme.py ao lado vale o Tokyo Night embutido
-    from jtheme import (BAR_H, DARK, DESK_BG, DIM, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
+    from jcore.jtheme import (BAR_H, DARK, DESK_BG, DIM, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
                         MODE, ON_ACCENT, PILL_BG, PILL_H, PILL_HOVER)
 except ImportError:
     BAR_H, PILL_H, GAP = 44, 34, 8
@@ -51,15 +51,15 @@ except ImportError:
     jipc = None
 
 try:
-    from jtheme import BAR_FONT
+    from jcore.jtheme import BAR_FONT
 except ImportError:
     BAR_FONT = 12
 try:  # a gatinha é opcional; sem os sprites a JBar continua funcionando normalmente
-    import jcatsprite as jcat
+    import jcore.jcatsprite as jcat
 except ImportError:
     jcat = None
 try:  # painel central e estado do JToast; sem o jpopup.py a barra segue só sem o sino
-    import jpopup
+    import jcore.jpopup as jpopup
 except Exception as _exc:  # inclui ImportError de dependências do jpopup
     jpopup = None
     print(f"JBar: painel indisponível ({_exc!r})", file=sys.stderr)
@@ -76,7 +76,7 @@ def recarregar_paleta() -> bool:
     global BAR_BG, HOVER
     try:
         import importlib
-        import jtheme as tema
+        import jcore.jtheme as tema
     except ImportError:
         return False                      # sem o jtheme.py ao lado vale o Tokyo Night embutido
     os.environ.pop("JTHEME", None)        # na recarga vale o arquivo do tema (o mesmo que o JWM usa)

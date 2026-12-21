@@ -37,7 +37,7 @@ try:
 except ImportError:
     _stub_tk()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jtheme  # noqa: E402
+import jcore.jtheme as jtheme  # noqa: E402
 import JBar  # noqa: E402
 
 

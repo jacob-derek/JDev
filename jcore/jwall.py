@@ -159,7 +159,7 @@ def gerar(base: dict) -> dict | None:
 
 
 if __name__ == "__main__":
-    import jtheme
+    import jcore.jtheme as jtheme
     if len(sys.argv) > 1:
         os.environ["JWM_WALLPAPER"] = sys.argv[1]
     base = jtheme.THEMES["void"]

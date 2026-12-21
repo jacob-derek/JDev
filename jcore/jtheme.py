@@ -233,7 +233,7 @@ def escolher_fonte(instaladas) -> str | None:
 def _tema_wallpaper() -> dict | None:
     """Tema derivado do wallpaper sobre uma base escura (JTHEME_BASE, padrão void); None se não der."""
     try:
-        import jwall
+        import jcore.jwall as jwall
         base = THEMES.get((os.environ.get("JTHEME_BASE") or "void").strip().lower()) or THEMES["void"]
         t = jwall.gerar(base)
         return {**t, "label": "Wallpaper"} if t else None

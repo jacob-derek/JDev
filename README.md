@@ -126,9 +126,9 @@ Dentro de cada painel valem os atalhos do JTerm (`Ctrl+Shift+C/V`, `Shift+PgUp`,
 ### Temas
 
 ```bash
-python3 jtheme.py              # lista os temas (o ativo vem marcado)
-python3 jtheme.py show         # mostra as cores no terminal
-python3 jtheme.py set gruvbox  # grava a escolha em ~/.config/jdev/theme
+python3 jcore/jtheme.py              # lista os temas (o ativo vem marcado)
+python3 jcore/jtheme.py show         # mostra as cores no terminal
+python3 jcore/jtheme.py set gruvbox  # grava a escolha em ~/.config/jdev/theme
 ```
 
 Vale na próxima sessão. Para testar só uma vez: `JTHEME=dawn python3 JShell.py`.
@@ -207,7 +207,7 @@ O GitHub Actions roda os testes em cada push.
 - **Tela preta ao iniciar:** `Ctrl+Alt+F2` volta ao TTY. Veja `tail ~/.cache/jwm.log ~/.cache/jwm-session.log`.
 - **Wallpaper não aparece:** confira se o `xwallpaper` está instalado e o `~/.cache/jwm-session.log`.
 - **Sem barra:** `Super+Shift+B` alterna a barra; sem o JDesk (`--no-ui`) não há barra.
-- **Cores diferentes entre programas:** confira `python3 jtheme.py` e se `JTHEME` está definida no ambiente.
+- **Cores diferentes entre programas:** confira `python3 jcore/jtheme.py` e se `JTHEME` está definida no ambiente.
 
 ## Licença
 

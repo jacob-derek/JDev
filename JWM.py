@@ -42,7 +42,7 @@ try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` 
 except ImportError:
     jrandr = None
 try:  # paleta compartilhada (opcional): sem o jtheme.py ao lado vale o Tokyo Night embutido
-    import jtheme as _T  # noqa: E402
+    import jcore.jtheme as _T  # noqa: E402
 except ImportError:
     from types import SimpleNamespace as _NS
     _T = _NS(PANE_BG="#1a1b26", BORDER="#56566e", FOCUS="#b04a67", FLOAT="#e0af68", MODE="#9ece6a",
@@ -1413,7 +1413,7 @@ class JWM:
             self.focus_step(1)
 
     def request_quit(self) -> None:
-        script = Path(__file__).resolve().parent / "jbye.py"
+        script = Path(__file__).resolve().parent / "jcore" / "jbye.py"
         if script.exists():
             try:
                 subprocess.Popen([sys.executable, str(script)], cwd=str(Path.home()),
