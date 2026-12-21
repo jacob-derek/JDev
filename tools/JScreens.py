@@ -29,7 +29,7 @@ for _p in (_AQUI, _AQUI.parent):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 
-import jcrtc  # noqa: E402  (motor RandR; fica na raiz do JDev)
+import jcore.jcrtc as jcrtc  # noqa: E402  (motor RandR; fica na raiz do JDev)
 
 ROTACOES = ("normal", "left", "right", "inverted")
 ROTULOS = {"normal": "Normal", "left": "Esquerda", "right": "Direita", "inverted": "Invertido"}

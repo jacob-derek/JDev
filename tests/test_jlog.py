@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import jlog  # noqa: E402
+import jcore.jlog as jlog  # noqa: E402
 
 
 class TestJlog(unittest.TestCase):

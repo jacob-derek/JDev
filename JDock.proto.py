@@ -127,7 +127,7 @@ def lancar(app) -> None:
     argv = montar_argv(app)
     if app.get("terminal"):
         try:
-            import jrcore
+            import jcore.jrcore as jrcore
             argv = jrcore.argv_terminal(argv) or argv
         except ImportError:
             pass

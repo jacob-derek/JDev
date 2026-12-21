@@ -39,7 +39,7 @@ from testar_classroom import BASE, CREDENTIALS_FILE, SCOPES, TOKEN_FILE, autenti
 # jipc.py fica na raiz do JDev (pasta acima de JClass/); é opcional.
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 try:
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 

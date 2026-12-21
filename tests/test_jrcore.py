@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jrcore as j
+import jcore.jrcore as j
 
 
 def app(nome, exe="x", comment="", cats="", id_=None):

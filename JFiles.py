@@ -26,7 +26,7 @@ except ImportError:
     Image = None
 
 try:  # canal de mensagens do JDesk (opcional)
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 
@@ -45,8 +45,8 @@ try:
 except ImportError:
     jstatus = None
 
-import jfcore
-import jprotege
+import jcore.jfcore as jfcore
+import jcore.jprotege as jprotege
 
 from prompt_toolkit import Application
 from prompt_toolkit.filters import Condition

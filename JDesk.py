@@ -41,7 +41,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 
-import jipc
+import jcore.jipc as jipc
 from JBar import Metrics, StatusBar, adjust_volume, brilho, em_thread, toggle_mute
 from JTerm import ALT_MASK, BASE_DIR, DESK_BG, Pump, PtyPane, enable_dpi_awareness
 

@@ -19,10 +19,10 @@ Mensagens (JSON, uma por linha)
 Toda mensagem leva "token" (checado pelo servidor), "ws" e "de" (preenchidos aqui).
 
 Barramento da sessão (jbus), independente do JDesk
-  * Sobe com  python3 jipc.py barramento [--pai PID]  (o jwm-session faz isso; JBUS=0 desliga).
+  * Sobe com  python3 jcore/jipc.py barramento [--pai PID]  (o jwm-session faz isso; JBUS=0 desliga).
   * Endereço e token em $XDG_RUNTIME_DIR/jdev/jbus.json (0600).
   * registrar(nome, ...)  entra no registro;  quem()  lista;  abrir(path)  entrega com ack.
-  * Ver quem está aberto:  python3 jipc.py quem
+  * Ver quem está aberto:  python3 jcore/jipc.py quem
 """
 from __future__ import annotations
 
@@ -581,7 +581,7 @@ def main(argv) -> int:
         for p in quem():
             print(f"{p['name']:8} pid={p['pid']:<7} {p['tty']:12} {' '.join(p['caps'])}")
         return 0
-    print("uso: jipc.py barramento [--pai PID] | quem", file=sys.stderr)
+    print("uso: jcore/jipc.py barramento [--pai PID] | quem", file=sys.stderr)
     return 2
 
 

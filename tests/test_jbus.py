@@ -13,7 +13,7 @@ from unittest import mock
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
-import jipc  # noqa: E402
+import jcore.jipc as jipc  # noqa: E402
 try:
     import JCode
 except ImportError:
@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
             os.environ.pop(k, None)
 
     def subir(self):
-        p = subprocess.Popen([sys.executable, os.path.join(RAIZ, "jipc.py"), "barramento"],
+        p = subprocess.Popen([sys.executable, os.path.join(RAIZ, "jcore", "jipc.py"), "barramento"],
                              stderr=subprocess.DEVNULL)
         self.addCleanup(p.wait)
         self.addCleanup(p.terminate)
@@ -62,7 +62,7 @@ class TestBarramento(Base):
         r.parar()
         # o Receptor fica preso no recv: a saída real é o processo fechar o socket
         p = subprocess.Popen([sys.executable, "-c",
-                              "import jipc,time; jipc.registrar('jplayer'); time.sleep(30)"], cwd=RAIZ)
+                              "import jcore.jipc as jipc,time; jipc.registrar('jplayer'); time.sleep(30)"], cwd=RAIZ)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         self.assertTrue(esperar(lambda: any(x["name"] == "jplayer" for x in jipc.quem())))

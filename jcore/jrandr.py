@@ -8,6 +8,6 @@ Aqui só sobra a interface antiga:
 
 Código novo importa o jcrtc direto.
 """
-from jcrtc import EVENTOS, monitores
+from jcore.jcrtc import EVENTOS, monitores
 
 __all__ = ["EVENTOS", "monitores"]

@@ -13,7 +13,7 @@ from types import SimpleNamespace as NS
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tools"))
-import jcrtc  # noqa: E402
+import jcore.jcrtc as jcrtc  # noqa: E402
 import JScreens  # noqa: E402
 
 

@@ -38,7 +38,7 @@ except ImportError as exc:
 APP_DIR = Path(__file__).resolve().parent
 from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
-    import jrandr  # noqa: E402
+    import jcore.jrandr as jrandr  # noqa: E402
 except ImportError:
     jrandr = None
 try:  # paleta compartilhada (opcional): sem o jtheme.py ao lado vale o Tokyo Night embutido

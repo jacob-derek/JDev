@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import messagebox
 
-import jrcore
+import jcore.jrcore as jrcore
 
 try:  # cores do tema (jtheme.py); sem ele ao lado vale o Tokyo Night embutido
     import jcore.jtheme as jtheme

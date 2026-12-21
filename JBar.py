@@ -46,7 +46,7 @@ except ImportError:
     FOCUS, MODE = "#b04a67", "#9ece6a"
     GREEN, BLUE, CYAN, RED, YELLOW = "#9ece6a", "#7aa2f7", "#7dcfff", "#f7768e", "#e0af68"
 try:
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 

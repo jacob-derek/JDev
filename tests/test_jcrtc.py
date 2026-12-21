@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jcrtc  # noqa: E402
+import jcore.jcrtc as jcrtc  # noqa: E402
 
 
 def res_falso(modos, saidas, crtcs=(200, 201, 202)):

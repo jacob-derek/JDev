@@ -119,7 +119,7 @@ except (ImportError, AttributeError):
     }
 
 try:  # canal de mensagens do JDesk (opcional: sem ele o JCode funciona como sempre)
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 

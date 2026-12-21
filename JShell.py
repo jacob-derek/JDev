@@ -22,7 +22,7 @@ from itertools import islice
 from pathlib import Path
 
 try:  # canal de mensagens do JDesk (opcional)
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 

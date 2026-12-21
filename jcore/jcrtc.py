@@ -8,11 +8,11 @@ o aplicar() calcula o modeline CVT-RB e cria o modo por RandR (CreateMode + AddO
 Escrita (parte 2): aplicar(dpy, raiz, cfg) planeja e executa a config numa transacao so (SetCrtcConfig,
 SetScreenSize, SetOutputPrimary), guarda uma foto antes e tenta voltar a ela se algo falhar no meio.
 
-    python3 jcrtc.py                         estado legivel (parecido com `xrandr --query`)
-    python3 jcrtc.py --json                  o mesmo estado em JSON
-    python3 jcrtc.py --plano ARQ.json        mostra o que faria com essa config; NAO muda nada
-    python3 jcrtc.py --aplicar ARQ.json      aplica (--reverter-em N: volta ao estado anterior depois de N s)
-    python3 jcrtc.py --modeline W H [HZ]     imprime o modeline CVT reduzido (como `cvt -r`); nao usa o X
+    python3 jcore/jcrtc.py                         estado legivel (parecido com `xrandr --query`)
+    python3 jcore/jcrtc.py --json                  o mesmo estado em JSON
+    python3 jcore/jcrtc.py --plano ARQ.json        mostra o que faria com essa config; NAO muda nada
+    python3 jcore/jcrtc.py --aplicar ARQ.json      aplica (--reverter-em N: volta ao estado anterior depois de N s)
+    python3 jcore/jcrtc.py --modeline W H [HZ]     imprime o modeline CVT reduzido (como `cvt -r`); nao usa o X
     (ARQ.json: o formato do screens.json do JScreens; `JScreens.py --show` gera um)
 
 API:

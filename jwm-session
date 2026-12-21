@@ -15,8 +15,8 @@ printf '%s %s\n' "$(date '+%F %T')" "sessão iniciada (DISPLAY=${DISPLAY:-?})" >
 
 # Barramento entre os programas (jcode, jfiles...). Em segundo plano: nunca atrasa a sessão.
 # Vale em qualquer modo, inclusive --bare. JBUS=0 desliga. Morre junto com o JWM ($$ vira ele no exec).
-if [ "${JBUS:-1}" != "0" ] && [ -f "$HERE/jipc.py" ]; then
-    python3 "$HERE/jipc.py" barramento --pai $$ >> "$LOG" 2>&1 &
+if [ "${JBUS:-1}" != "0" ] && [ -f "$HERE/jcore/jipc.py" ]; then
+    python3 "$HERE/jcore/jipc.py" barramento --pai $$ >> "$LOG" 2>&1 &
 fi
 
 # Layout padrão do teclado: português do Brasil.

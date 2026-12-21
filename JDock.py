@@ -65,12 +65,12 @@ except ImportError:
     jcat = None
 
 try:
-    import jipc
+    import jcore.jipc as jipc
 except ImportError:
     jipc = None
 
 try:
-    import jrandr
+    import jcore.jrandr as jrandr
 except ImportError:
     jrandr = None
 

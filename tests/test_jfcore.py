@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jfcore as j
+import jcore.jfcore as j
 
 
 class T(unittest.TestCase):
