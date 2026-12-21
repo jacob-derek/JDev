@@ -136,6 +136,19 @@ class TestExecucao(Base):
             self.assertEqual(JShell._tentar_nativo("jcava"), 0)
         run.assert_called_once()
 
+    def test_alias_bash_nao_rouba_jcode_e_jfiles(self):
+        motor = mock.Mock()
+        motor.conhece.return_value = True  # alias ou função no bashrc
+        chamados = []
+        comandos = {
+            nome: (lambda args, nome=nome: chamados.append((nome, args)) or 0, True)
+            for nome in ("jcode", "jfiles")
+        }
+        with mock.patch.object(JShell, "MOTOR", motor), mock.patch.dict(JShell.COMANDOS, comandos):
+            self.assertEqual(JShell._tentar_nativo("jcode arquivo.py"), 0)
+            self.assertEqual(JShell._tentar_nativo("jfiles"), 0)
+        self.assertEqual(chamados, [("jcode", ["arquivo.py"]), ("jfiles", [])])
+
 
 class TestHelp(Base):
     def test_help_agrupa_sem_repetir_cabecalho(self):

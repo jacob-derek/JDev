@@ -1983,6 +1983,8 @@ MOTOR = None  # jbash.Motor quando o bash está disponível
 NATIVOS_BONITOS = {"ls", "jls", "tree", "du", "df", "help", "clear", "cls", "exit", "quit", "sair",
                    "history", "jcode", "jfiles", "open", "rank", "hud", "tema", "theme", "tools", "ferramentas"}
 NATIVOS_BONITOS |= {n for f in FERRAMENTAS for n in (f.nome, *f.aliases)}   # as ferramentas vêm antes do bash
+# jcode/jfiles são entradas próprias do JShell: aliases homônimas no .bashrc não devem desviá-las.
+NATIVOS_PRIORITARIOS = {"ls", "jcode", "jfiles"}
 RE_META = re.compile(r"[|&;<>(){}$`\\!#\n]")
 RESERVADAS = {"if", "for", "while", "until", "case", "select", "function", "{", "[[", "time", "coproc", "!"}
 RE_PLANA = re.compile(r"[\w@%+=:,./~ -]+")
@@ -2075,7 +2077,7 @@ def _tentar_nativo(linha):
     nome = tokens[0]
     if nome not in NATIVOS_BONITOS or nome not in COMANDOS:
         return None
-    if nome != "ls" and MOTOR.conhece(nome):
+    if nome not in NATIVOS_PRIORITARIOS and MOTOR.conhece(nome):
         return None
     fn, glob_ = COMANDOS[nome]
     try:
