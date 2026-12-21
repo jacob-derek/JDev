@@ -43,7 +43,7 @@ DESCONECTADAS=$(printf '%s\n' "$QUERY" | awk '$2=="disconnected"{print $1}')
 logar "conectadas: $(printf '%s' "$CONECTADAS" | tr '\n' ' ')| desconectadas: $(printf '%s' "$DESCONECTADAS" | tr '\n' ' ')"
 
 # ── JScreens: se existe disposicao salva (~/.config/jdev/screens.json), ela manda ─
-# Criada com `python3 JScreens.py` (arrastar monitores, rotacao, resolucao). Se falhar, a
+# Criada com `python3 tools/JScreens.py` (arrastar monitores, rotacao, resolucao). Se falhar, a
 # disposicao padrao abaixo continua valendo.
 AQUI=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCREENS_CFG=${JSCREENS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/jdev/screens.json}

@@ -99,8 +99,8 @@ JTerm tracks `started`, `destroyed`, `dead`, `waiting_close`, and `waiting_resta
 
 ## Standalone usage and practical workflows
 
-- `python3 JTerm.py` opens JShell in a 900×580 Tk window.
-- `python3 JTerm.py htop` (or any command argv) runs that command in a real PTY.
+- `python3 jcore/JTerm.py` opens JShell in a 900×580 Tk window.
+- `python3 jcore/JTerm.py htop` (or any command argv) runs that command in a real PTY.
 - Inside JDesk, each terminal pane uses the same emulator; per-pane Ctrl+wheel zoom does not alter other panes.
 - Shift+PageUp/Down or mouse wheel scrolls terminal history; selection survives scroll.
 - Full-screen terminal programs use alternate-screen handling; their screen is restored away on exit rather than added to scrollback.

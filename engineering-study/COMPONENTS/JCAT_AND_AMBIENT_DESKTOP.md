@@ -1,6 +1,6 @@
 # JCat, J Doodles, and the desktop’s ambient animation
 
-This chapter records the character animations added around the JDev desktop: the cat in JBar, occasional desktop creatures, and the bird opening transition. They share a visual direction, but have different owners and lifecycles. JBar owns the resident cat widget; `jdoodles.py` and `jbirds.py` are separate session processes. Main sources: [`jcatsprite.py`](../../jcatsprite.py), [`JBar.py`](../../JBar.py), [`jdoodles.py`](../../jdoodles.py), [`jcat.py`](../../jcat.py), [`jbirds.py`](../../jbirds.py), and [`jwm-session`](../../jwm-session).
+This chapter records the character animations added around the JDev desktop: the cat in JBar, occasional desktop creatures, and the bird opening transition. They share a visual direction, but have different owners and lifecycles. JBar owns the resident cat widget; `jdoodles.py` and `jbirds.py` are separate session processes. Main sources: [`jcatsprite.py`](../../jcore/jcatsprite.py), [`JBar.py`](../../jcore/JBar.py), [`jdoodles.py`](../../jcore/jdoodles.py), [`jcat.py`](../../jcore/jcat.py), [`jbirds.py`](../../jcore/jbirds.py), and [`jwm-session`](../../jwm-session).
 
 ## The cat’s visual design and model
 
@@ -10,7 +10,7 @@ This chapter records the character animations added around the JDev desktop: the
 
 ## JBar integration
 
-JBar creates the cat model inside `StatusBar` when `jcatsprite` imports and `JGATO` is not `0` ([`JBar.py:51-55`](../../JBar.py#L51), [`JBar.py:577-578`](../../JBar.py#L577)). It draws the sprite directly on the existing Tk canvas, so the normal JBar cat is not a separate X window or process. The bar’s scheduled refresh advances the model and redraws when its animation signature changes. Clicking its hit box gives the cat carinho; music state is passed to the model so a sleeping cat wakes and a sitting cat animates faster ([`JBar.py:482-497`](../../JBar.py#L482), [`JBar.py:890-924`](../../JBar.py#L890)).
+JBar creates the cat model inside `StatusBar` when `jcatsprite` imports and `JGATO` is not `0` ([`JBar.py:51-55`](../../jcore/JBar.py#L51), [`JBar.py:577-578`](../../jcore/JBar.py#L577)). It draws the sprite directly on the existing Tk canvas, so the normal JBar cat is not a separate X window or process. The bar’s scheduled refresh advances the model and redraws when its animation signature changes. Clicking its hit box gives the cat carinho; music state is passed to the model so a sleeping cat wakes and a sitting cat animates faster ([`JBar.py:482-497`](../../jcore/JBar.py#L482), [`JBar.py:890-924`](../../jcore/JBar.py#L890)).
 
 The skin comes from `JGATO_SKIN` (JBar defaults to `gatinha`), and `JGATO=0` hides the decoration while leaving the rest of the bar available. The `JCAT` variable mentioned in the legacy `jcat.py` module docstring is not the switch used by JBar; the current JBar implementation checks `JGATO`. `JGATO_ESCALA` is read by the separate X11 runner in `jcat.py`, but that runner’s `main()` currently returns without starting it. Treat that runner and its file-event bridge as retained implementation code, not the active session path.
 
@@ -36,7 +36,7 @@ When no creature is animating, the loop sleeps for one second; active butterfly/
 
 `jbirds.py` is a short-lived Tk overlay started by `jwm-session` before JWM. Seven pixel-art birds fly across the primary monitor while an opaque dark curtain waits, then fades to reveal the wallpaper. `JBIRDS=0` disables it; `--janela` runs a small test window, and `--sem-ui` selects the no-JDesk variant. Fade transparency depends on a running compositor such as picom; without one, the overlay still exits but a smooth reveal is unavailable.
 
-In the normal path, `jwm-session` removes a stale `$XDG_CACHE_HOME/jdev/pronto` marker (or `~/.cache/jdev/pronto`) before launching the birds. JDesk writes the marker after its first idle callback once its initial UI has been built ([`JDesk.py:525-533`](../../JDesk.py#L525)); JBirds then starts the reveal. A 45-second maximum wait prevents a missing marker from leaving the curtain up indefinitely. In `--no-ui` mode, the wrapper passes `--sem-ui`, so the overlay uses the maximum-wait path instead of waiting for JDesk. This is a file-based readiness handshake, not a JIPC request.
+In the normal path, `jwm-session` removes a stale `$XDG_CACHE_HOME/jdev/pronto` marker (or `~/.cache/jdev/pronto`) before launching the birds. JDesk writes the marker after its first idle callback once its initial UI has been built ([`JDesk.py:525-533`](../../jcore/JDesk.py#L525)); JBirds then starts the reveal. A 45-second maximum wait prevents a missing marker from leaving the curtain up indefinitely. In `--no-ui` mode, the wrapper passes `--sem-ui`, so the overlay uses the maximum-wait path instead of waiting for JDesk. This is a file-based readiness handshake, not a JIPC request.
 
 The opening effect coordinates the JDesk first paint and wallpaper reveal without making startup depend on the animation succeeding. `jwm-session` starts it in the background, and `jbirds.py` treats its own errors as a reason to close the overlay rather than block JWM.
 

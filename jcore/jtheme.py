@@ -10,10 +10,10 @@ Escolha do tema, em ordem:
     3. padrão                tokyonight
 
 Linha de comando:
-    python3 jtheme.py              lista os temas (o ativo vem marcado)
-    python3 jtheme.py set gruvbox  grava a escolha (vale na próxima sessão / próximo JDesk)
-    python3 jtheme.py show [nome]  mostra as cores no terminal
-    python3 jtheme.py check [nome] confere chaves, cores e contraste (aponta o valor errado)
+    python3 jcore/jtheme.py              lista os temas (o ativo vem marcado)
+    python3 jcore/jtheme.py set gruvbox  grava a escolha (vale na próxima sessão / próximo JDesk)
+    python3 jcore/jtheme.py show [nome]  mostra as cores no terminal
+    python3 jcore/jtheme.py check [nome] confere chaves, cores e contraste (aponta o valor errado)
 
 Só constantes e funções leves: pode ser importado por qualquer programa sem custo.
 """

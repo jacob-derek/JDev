@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """jbye - a despedida do JDev: a tela escurece em blocos (sem depender do picom) e aparece um menu calmo.
 
-    python3 jbye.py            menu: SAIR (volta ao tty) · REINICIAR · DESLIGAR · CANCELAR
-    python3 jbye.py --teste    mesma tela, mas nada é executado de verdade (só imprime o que faria)
+    python3 jcore/jbye.py            menu: SAIR (volta ao tty) · REINICIAR · DESLIGAR · CANCELAR
+    python3 jcore/jbye.py --teste    mesma tela, mas nada é executado de verdade (só imprime o que faria)
 Teclas: ← → ou Tab escolhem · Enter confirma · Esc ou C cancela · S, R, D atalhos.
 O fade usa a extensão SHAPE do X11: a janela "cresce" em blocos de pixels, então não existe tela branca,
 não depende de compositor e a cortina fica opaca até a sessão acabar (nada de flash do wallpaper).

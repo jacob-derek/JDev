@@ -1,7 +1,7 @@
 """jwall - tema que nasce do wallpaper: acha a cor de destaque da imagem e deriva fundos, foco e bordas dela.
 
 Uso:   JTHEME=wallpaper   (ou `echo wallpaper > ~/.config/jdev/theme`)   - o jtheme chama gerar() sozinho.
-Teste: python3 jwall.py [imagem]   mostra a cor achada e a paleta gerada.
+Teste: python3 jcore/jwall.py [imagem]   mostra a cor achada e a paleta gerada.
 
 Só as cores de "chrome" (fundos, foco, bordas, flutuante) vêm do wallpaper; as cores de sintaxe/ANSI
 (verde, azul, amarelo...) ficam as do tema base, para o código continuar legível. Sem Pillow ou sem

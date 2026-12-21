@@ -69,7 +69,7 @@ RC = Path.home() / ".jshellrc"
 IS_WIN = os.name == "nt"
 
 # Tema elegante, minimalista e de alta legibilidade. Com o jtheme.py ao lado, segue o tema escolhido
-# (python3 jtheme.py set <nome>); sem ele, vale o Tokyo Night abaixo (contraste consistente em tudo).
+# (python3 jcore/jtheme.py set <nome>); sem ele, vale o Tokyo Night abaixo (contraste consistente em tudo).
 _tema = getattr(jtheme, "estilo_jshell", None)   # paleta do jtheme.py, se existir ao lado
 estilo_jshell = Style.from_dict(_tema() if _tema else {
         'prompt': '#7dcfff bold',

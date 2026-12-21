@@ -14,7 +14,7 @@ Robustez, ferramentas novas no terminal e a despedida da sessão.
 - **JShell**: comando `tools` e as ferramentas (`jsprites`, `janalyzer`, `jcava`, `jgrab`...) como
   comandos, com Tab completando opções (`--tema=gru`), valores e só os arquivos certos.
 - **JAnalyzer** (`tools/JAnalyzer.py`): linhas, tamanhos e estado do git do projeto.
-- **Despedida da sessão** (`jtxau.py`): ao sair do JWM e voltar pro tty, limpa a tela e mostra um
+- **Despedida da sessão** (`jcore/jtxau.py`): ao sair do JWM e voltar pro tty, limpa a tela e mostra um
   resumo (duração, tema, quedas do JDesk/JBar, erros do Xorg, arquivos sem commit, processos que
   sobraram). O `start-jwm` deixa a saída do Xorg em `~/.cache/jdev/xorg-sessao.log`.
 - **JToast**, notificações próprias, e a pasta `engineering-study/` com a documentação dos componentes.
@@ -59,8 +59,8 @@ Primeira versão oficial: estável, bonita e leve.
   a divisão e `--no-ui` (apelido de `--no-jdesk`) para subir só o gerenciador de janelas.
 - **JBar**: barra em pílulas no rodapé, em faixa reservada, que o JWM publica em
   `~/.cache/jwm-state.json` (modo, divisão pendente, título); `Super+Shift+B` mostra e esconde.
-- **Temas** (`jtheme.py`): Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Dawn (claro) e Ashes. O tema vale para
-  JWM, JBar, JDesk, JTerm, JCode, JFiles, JShell e JRun, e o `jtheme.py` é opcional: sem ele
+- **Temas** (`jcore/jtheme.py`): Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Dawn (claro) e Ashes. O tema vale para
+  JWM, JBar, JDesk, JTerm, JCode, JFiles, JShell e JRun, e o tema é opcional: sem ele
   cada programa usa o Tokyo Night embutido.
 - **Wallpaper por monitor** (`jwm-layout`): `horizontal.*` e `vertical.*` em `~/.config/jdev/`,
   escolhidos pela orientação real de cada monitor.
