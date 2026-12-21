@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 
 # Barramento D-Bus de sessão: o JToast (e qualquer app que mande notificação) precisa dele. Sem ele
 # o Xorg sobe "pelado". Se faltar, reexecuta esta mesma sessão dentro de um dbus-run-session.
@@ -119,4 +121,4 @@ if [ "${MUZI:-1}" != "0" ] && [ -f "$HERE/tools/muzi/muzi-sobe.sh" ]; then
     MUZI_PONTE_REDE=1 sh "$HERE/tools/muzi/muzi-sobe.sh" >> "$LOG" 2>&1 || true
 fi
 
-exec python3 "$HERE/JWM.py" "$@"
+exec python3 "$HERE/jcore/JWM.py" "$@"

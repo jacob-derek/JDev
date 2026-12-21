@@ -35,7 +35,7 @@ except ImportError as exc:
     print("Alternativa: python3 -m pip install --user python-xlib", file=sys.stderr)
     raise SystemExit(2) from exc
 
-APP_DIR = Path(__file__).resolve().parent
+APP_DIR = Path(__file__).resolve().parent.parent
 from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
     import jcore.jrandr as jrandr  # noqa: E402
@@ -292,7 +292,7 @@ class JWM:
         self._update_client_list()
 
     def _start_desktop(self) -> None:
-        script = APP_DIR / "JDesk.py"
+        script = APP_DIR / "jcore" / "JDesk.py"
         if not script.is_file():
             log.warning("JDesk.py não encontrado em %s; JWM será iniciado sem desktop J.", APP_DIR)
             return
@@ -326,7 +326,7 @@ class JWM:
 
     def _start_solo_bar(self) -> None:
         """Modo clean (--no-ui): só a JBar, como janela própria na faixa do rodapé do monitor primário."""
-        script = APP_DIR / "JBar.py"
+        script = APP_DIR / "jcore" / "JBar.py"
         if not script.is_file():
             log.warning("JBar.py não encontrado em %s; seguindo sem barra.", APP_DIR)
             return
@@ -1413,7 +1413,7 @@ class JWM:
             self.focus_step(1)
 
     def request_quit(self) -> None:
-        script = Path(__file__).resolve().parent / "jcore" / "jbye.py"
+        script = Path(__file__).resolve().parent / "jbye.py"
         if script.exists():
             try:
                 subprocess.Popen([sys.executable, str(script)], cwd=str(Path.home()),

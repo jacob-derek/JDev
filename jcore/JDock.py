@@ -11,7 +11,7 @@ Parado, é só o botão do canto (JRun) com o número do workspace atual. Encost
 na diagonal; tirar o mouse encolhe. Clique no canto: JRun. Clique num programa: foca o terminal
 dele. Clique na gatinha: carinho. Some enquanto a janela ativa estiver em tela cheia.
 
-Roda sozinho:  python3 JDock.py [--sempre-visivel] [--sem-gato]
+Roda sozinho:  python3 jcore/JDock.py [--sempre-visivel] [--sem-gato]
 """
 import argparse
 import os
@@ -24,6 +24,9 @@ import tkinter as tk
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
+RAIZ = AQUI.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
 
 # ── tema (jtheme ao lado; sem ele, Tokyo Night embutido, igual ao JRun) ──
 _EMBUTIDO = dict(bg_deep="#13141c", bg="#1a1b26", bg_alt="#1f2335", bg_hover="#2a2f45",
@@ -37,7 +40,8 @@ def carregar_tema() -> bool:
     """Relê o jtheme; True se alguma cor mudou. Tema quebrado mantém as cores atuais."""
     global TEMA
     try:
-        sys.path.insert(0, str(AQUI)) if str(AQUI) not in sys.path else None
+        raiz = AQUI.parent
+        sys.path.insert(0, str(raiz)) if str(raiz) not in sys.path else None
         import importlib
         import jcore.jtheme as jtheme
         os.environ.pop("JTHEME", None)          # na recarga vale o arquivo do tema, como na JBar
@@ -554,7 +558,7 @@ class JDock:
                 self.x11.focar(wid, self.janelas[wid][1])
         elif tipo == "canto":
             try:
-                subprocess.Popen([sys.executable, str(AQUI / "jcore" / "JRun.py")], cwd=str(Path.home()),
+                subprocess.Popen([sys.executable, str(AQUI / "JRun.py")], cwd=str(Path.home()),
                                  start_new_session=True, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError as exc:

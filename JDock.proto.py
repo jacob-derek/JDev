@@ -14,7 +14,7 @@ JDock — dock flutuante do JDev (protótipo).
   --sempre-visivel desliga isso. --demo mostra parado com hover e pontinhos (pra screenshot).
 - A gatinha do jcatsprite passeia por cima da pílula, igual ao trilho da JBar. Clique nela = carinho.
 
-Roda sozinho:  python3 JDock.py            (na raiz do JDev, ao lado do jtheme.py)
+Roda sozinho:  python3 jcore/JDock.py      (na raiz do JDev, usa jcore/jtheme.py)
 """
 import argparse
 import json

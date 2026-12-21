@@ -10,9 +10,9 @@ JBar - barra superior do JDesk (Fase 2).
 - Volume: pactl/amixer (Linux), pycaw (Windows), osascript (macOS). Se nada estiver
   disponível, mostra "--" sem reclamar.
 
-Roda sozinho para teste:  python JBar.py
+Roda sozinho para teste:  python jcore/JBar.py
 
-Modo clean do JWM (jwm --no-ui):  python JBar.py --solo --wm-pid N
+Modo clean do JWM (jwm --no-ui):  python jcore/JBar.py --solo --wm-pid N
   A barra vira uma janela própria (sem moldura, que o JWM nem gerencia) na faixa reservada do
   rodapé do monitor primário. Posição, visibilidade (Super+Shift+B) e workspaces vêm do
   ~/.cache/jwm-state.json; clicar num número pede o workspace ao JWM (EWMH _NET_CURRENT_DESKTOP).

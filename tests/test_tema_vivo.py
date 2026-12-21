@@ -38,7 +38,7 @@ except ImportError:
     _stub_tk()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import jcore.jtheme as jtheme  # noqa: E402
-import JBar  # noqa: E402
+import jcore.JBar as JBar  # noqa: E402
 
 
 class BarraFalsa(JBar.StatusBar):
@@ -217,7 +217,7 @@ class TestBarra(Base):
 class TestJwmPublicaContador(unittest.TestCase):
     def test_write_state_inclui_tema_rev(self):
         try:
-            import JWM
+            import jcore.JWM as JWM
         except Exception as e:            # sem python-xlib neste ambiente
             self.skipTest(f"JWM indisponível: {e!r}")
         with tempfile.TemporaryDirectory() as d:

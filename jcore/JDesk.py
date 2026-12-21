@@ -42,10 +42,10 @@ import tkinter as tk
 from tkinter import messagebox
 
 import jcore.jipc as jipc
-from JBar import Metrics, StatusBar, adjust_volume, brilho, em_thread, toggle_mute
+from jcore.JBar import Metrics, StatusBar, adjust_volume, brilho, em_thread, toggle_mute
 from jcore.JTerm import ALT_MASK, DESK_BG, Pump, PtyPane, enable_dpi_awareness
 
-BASE_DIR = str(Path(__file__).resolve().parent)
+BASE_DIR = str(Path(__file__).resolve().parent.parent)
 
 try:
     from JSlides import SlidesPane

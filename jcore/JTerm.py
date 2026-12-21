@@ -16,9 +16,9 @@ painéis e o Sixel ficam de fora por enquanto (o jgrid tem uma janela por Grade
 e não desenha imagem sobre o texto).
 
 Uso:
-    python JTerm.py                  -> abre o JShell.py (mesma pasta)
-    python JTerm.py outro_comando    -> abre outro comando no terminal
-    python JDesk.py                  -> ambiente com vários painéis (usa PtyPane daqui)
+    python jcore/JTerm.py                  -> abre o JShell.py (mesma pasta)
+    python jcore/JTerm.py outro_comando    -> abre outro comando no terminal
+    python jcore/JDesk.py                  -> ambiente com vários painéis (usa PtyPane daqui)
 
 Atalhos:
     Ctrl+Shift+C / Ctrl+Insert   copiar (Ctrl+C copia se houver seleção)

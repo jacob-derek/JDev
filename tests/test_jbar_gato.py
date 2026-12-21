@@ -22,7 +22,7 @@ try:
 except ImportError:
     _stub_tk()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import JBar  # noqa: E402
+import jcore.JBar as JBar  # noqa: E402
 
 
 class Falsa(JBar.StatusBar):

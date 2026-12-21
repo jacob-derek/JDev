@@ -8,6 +8,8 @@
 # Rode de dentro de uma sessão X. Feche a janela do Xephyr para encerrar tudo.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 
 if ! command -v Xephyr >/dev/null 2>&1; then
     echo "Xephyr não encontrado (Void: sudo xbps-install xorg-server-xephyr)." >&2
@@ -30,4 +32,4 @@ trap 'kill "$XEPHYR_PID" 2>/dev/null || true' EXIT INT TERM
 sleep 1
 
 echo "JWM em Xephyr :$N ($TELA). Feche a janela do Xephyr para sair."
-DISPLAY=":$N" python3 "$HERE/JWM.py" "$@"
+DISPLAY=":$N" python3 "$HERE/jcore/JWM.py" "$@"

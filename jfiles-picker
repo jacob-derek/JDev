@@ -4,6 +4,8 @@
 #   (cada flag é 0 ou 1; CAMINHO = sugestão do app; o JFiles grava os escolhidos em ARQUIVO_DE_SAIDA)
 multiple="$1"; directory="$2"; save="$3"; path="$4"; out="$5"
 DIR=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 : > "$out"                                   # vazio = cancelado, se algo der errado
 
 set -- python3 "$DIR/jcore/JFiles.py" --pick --out "$out"
