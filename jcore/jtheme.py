@@ -300,13 +300,13 @@ ESTILO = T.get("estilo", "pilula")
 PAPEL = ESTILO == "papel"
 
 # medidas (px)
-GAP = 2 if PAPEL else 8      # no papel as janelas quase encostam, como colunas do acme
+GAP = 8      # respiro das janelas igual em todos os temas
 try:
     BAR_FONT = max(8, int(os.environ.get("JBAR_FONT", "12")))   # fonte da JBar (pt); JBAR_FONT=14 aumenta tudo
 except ValueError:
     BAR_FONT = 12
-PILL_H = round(BAR_FONT * (1.9 if PAPEL else 2.8))    # no papel vira linha de tag, não pílula alta
-BAR_H = PILL_H + (2 if PAPEL else 10)                 # altura da faixa da barra (o JWM reserva exatamente isso embaixo)
+PILL_H = round(BAR_FONT * 2.8)    # altura legível também no papel; muda a forma, não o tamanho
+BAR_H = PILL_H + 10                 # altura da faixa da barra (o JWM reserva exatamente isso embaixo)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
