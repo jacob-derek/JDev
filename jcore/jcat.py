@@ -9,6 +9,9 @@ Precisa de python-xlib (o JWM já exige). Roda em segundo plano:
 Botão esquerdo = carinho (coração).  Botão DIREITO = pega no colo: ela fica pendurada, vai com o mouse
 e, ao soltar, cai até o chão mais próximo.
 Outros programas fazem coração na gata com:   import jcore.jcat as jcat; jcat.avisar("coracao")
+Visitas: avisar("jshell") = ela vai brincar na janela ativa; avisar("jcode") = senta no meio, atrapalhando.
+No fim solta um coração e volta. JCAT_PAUSA=segundos entre visitas (padrão 300).
+Por enquanto a janela própria só abre com JCAT_JANELA=1.
 """
 from __future__ import annotations
 
@@ -31,6 +34,8 @@ QUICAR = 0.28               # fração da velocidade que volta no 1º impacto
 ALTURA_PULO = 46            # px de arco
 LARGURA_MIN = 90            # janelas mais estreitas que isso não servem de chão
 DURACAO_POUSO_MANUAL = 12.0 # tempo que ela fica onde foi solta antes de retomar o passeio
+VISITAS = {"jshell": 12.0, "jcode": 6.0}   # evento -> quanto tempo ela fica
+DURACAO_TCHAU = 2.0         # o coração antes de ir embora
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,51 @@ class Passeio:
         self.queda = None           # [vy, alvo, quicou]
         self.pouso_manual: Chao | None = None
         self.t_pouso_manual = 0.0
+        self.visita = None          # [evento, chão da janela, chão de origem, segundos restantes]
+
+    def visitar(self, evento: str, janela) -> bool:
+        """Vai até o topo da janela (x, y, w, h). False se não for hora (no colo, pulando, já visitando...)."""
+        if (evento not in VISITAS or janela is None or self.ocupado or self.visita
+                or self.pouso_manual or self.chao is None):
+            return False
+        x, y, w, h = janela
+        if w < LARGURA_MIN or h <= 20 or y < 0:
+            return False
+        g, larg = self.gato, jcat.LARG * self.escala
+        alvo = Chao(x, x + w, y)
+        self.visita = [evento, alvo, self.chao, VISITAS[evento] + DURACAO_TCHAU]
+        g.x = x + (w - larg) / 2 if evento == "jcode" else float(x)
+        g.dir = 1
+        g.soltar()
+        self.pulo = (0.0, self.y, alvo)
+        return True
+
+    def _visitando(self, dt: float, lista: list[Chao]) -> bool:
+        evento, alvo, origem, resta = self.visita
+        g = self.gato
+        if not any(c.y == alvo.y and c.x0 <= alvo.x0 and c.x1 >= alvo.x1 for c in lista):
+            self.visita = None      # a janela fechou/mudou: segue a lógica normal de chão
+            return False
+        antes, resta = resta, resta - dt
+        self.visita[3] = resta
+        if resta <= 0:              # volta para onde estava (ou o chão mais baixo)
+            self.visita = None
+            destino = next((c for c in lista if c.y == origem.y), max(lista, key=lambda c: c.y))
+            self.pulo = (0.0, self.y, destino)
+            return True
+        if antes > DURACAO_TCHAU >= resta:
+            g.carinho()
+        if resta <= DURACAO_TCHAU or evento == "jcode":
+            g.animar(dt)            # sentada, sem decidir outra coisa
+            g.t_coracao = max(0.0, g.t_coracao - dt)
+            return True
+        if g.estado != "anda":      # jshell: corre de um lado pro outro, com pausas curtas
+            g.t_estado = min(g.t_estado, 0.8)
+            if g.t_estado <= 0.3:     # antes de o Gato decidir sozinho (dt é no máx. ~0,15)
+                g.dir = 1 if g.x + jcat.LARG * self.escala / 2 < (alvo.x0 + alvo.x1) / 2 else -1
+                g._mudar("anda")    # sempre para o lado que tem mais espaço
+        g.passo(dt, alvo.x0, alvo.x1, self.escala)
+        return True
 
     @property
     def pulando(self) -> bool:
@@ -107,6 +157,7 @@ class Passeio:
 
     def pegar(self) -> None:
         self.seguro, self.pulo, self.queda = True, None, None
+        self.visita = None
         self.gato.pegar()
         self.gato.visivel = True
 
@@ -179,6 +230,8 @@ class Passeio:
             else:
                 self.pulo = (t, de_y, para)
             return g.x, self.y
+        if self.visita and self._visitando(dt, lista):
+            return g.x, self.y
         if self.pouso_manual is not None:
             self.t_pouso_manual -= dt
             g.passo(dt, self.pouso_manual.x0, self.pouso_manual.x1, self.escala, tocando)
@@ -242,7 +295,8 @@ class Tela:
         self.scr = self.d.screen()
         self.root = self.scr.root
         self.atom = {n: self.d.intern_atom(n) for n in ("_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP",
-                                                       "_NET_WM_DESKTOP", "_NET_WORKAREA")}
+                                                       "_NET_WM_DESKTOP", "_NET_WORKAREA",
+                                                       "_NET_ACTIVE_WINDOW")}
         self.win = None
         self.gc = None
         self.pixel_cor: dict[str, int] = {}
@@ -276,6 +330,19 @@ class Tela:
             except Exception:       # janela sumiu no meio da leitura
                 continue
         return saida
+
+    def ativa(self):
+        """(x, y, w, h) da janela com foco, ou None."""
+        try:
+            wid = (self._prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+            if not wid:
+                return None
+            w = self.d.create_resource_object("window", wid)
+            g = w.get_geometry()
+            o = w.translate_coords(self.root, 0, 0)
+            return (o.x, o.y, g.width, g.height)
+        except Exception:
+            return None
 
     def criar(self, largura: int, altura: int, cores: dict[str, str]):
         X = self.X
@@ -373,6 +440,8 @@ def rodar(agora: bool = False) -> int:
         esperar_pronto()
     lista, t_lista, t_alto = [], 0.0, 0.0
     ultimo_evento = time.time()
+    pausa = float(os.environ.get("JCAT_PAUSA", "300") or 300)
+    proxima_visita = 0.0
     anterior = time.monotonic()
     quadro_antigo, mostrando = None, False
     offset = (0, 0)
@@ -384,6 +453,10 @@ def rodar(agora: bool = False) -> int:
         ultimo_evento, ev = _ler_evento(ultimo_evento)
         if ev == "coracao":
             gato.carinho()
+        elif ev in VISITAS and t >= proxima_visita:
+            lista, t_lista = chaos(tela.janelas(), tela.area()), t
+            if passeio.visitar(ev, tela.ativa()):
+                proxima_visita = t + pausa
         clique, expor, acoes = tela.eventos()
         if clique and not passeio.ocupado:
             gato.carinho()
@@ -419,8 +492,11 @@ def rodar(agora: bool = False) -> int:
 
 
 def main(argv=None) -> int:
-    """O JCat visual agora vive preso à JBar; não abre mais uma janela flutuante."""
-    return 0
+    """O JCat visual vive na JBar; JCAT_JANELA=1 abre a janela flutuante (com as visitas)."""
+    if os.environ.get("JCAT") == "0" or os.environ.get("JCAT_JANELA") != "1":
+        return 0
+    argv = sys.argv[1:] if argv is None else argv
+    return rodar("--agora" in argv)
 
 
 if __name__ == "__main__":
