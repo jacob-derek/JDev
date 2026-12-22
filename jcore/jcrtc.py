@@ -448,7 +448,7 @@ def garantir_modos(dpy, raiz, cfg: dict, est: Estado) -> tuple[bool, list[str]]:
                 ids_novos[ml.nome] = mid
                 mudou = True
             if not any(m.id == mid for m in s.lista):
-                _void_checado(dpy, lambda: dpy.xrandr_add_output_mode(s.xid, mid))
+                _void_checado(dpy, lambda xid=s.xid, mode_id=mid: dpy.xrandr_add_output_mode(xid, mode_id))
                 mudou = True
         except Exception as exc:
             if criado and mid:

@@ -1094,7 +1094,8 @@ def editar(arg_caminho: str) -> None:
         completer=DynamicPythonCompleter(lambda: analise["indice"]),
     )
     buffer.text = texto
-    SUJO = lambda: buffer.text != texto_salvo[0]
+    def SUJO() -> bool:
+        return buffer.text != texto_salvo[0]
 
     def avisar(txt: str, duracao: float = 4.0) -> None:
         """Mensagem temporária na barra de status."""

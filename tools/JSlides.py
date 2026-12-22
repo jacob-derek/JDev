@@ -392,13 +392,16 @@ class SlidesPane(tk.Frame):
         elif ks == "n":
             self._alternar_notas()
         elif ks in ("plus", "equal", "KP_Add"):
-            self.zoom = min(3.0, round(self.zoom + 0.25, 2)); self.desenhar()
+            self.zoom = min(3.0, round(self.zoom + 0.25, 2))
+            self.desenhar()
         elif ks in ("minus", "underscore", "KP_Subtract"):
             self.zoom = max(1.0, round(self.zoom - 0.25, 2))
             if self.zoom == 1.0: self.pan_x = self.pan_y = 0
             self.desenhar()
         elif ks in ("0", "KP_0"):
-            self.zoom = 1.0; self.pan_x = self.pan_y = 0; self.desenhar()
+            self.zoom = 1.0
+            self.pan_x = self.pan_y = 0
+            self.desenhar()
         elif ks == "f":
             self._tela_limpa()
         elif ks == "r" and self.caminho:
@@ -450,7 +453,8 @@ class SlidesPane(tk.Frame):
         self.desenhar()
 
     def _iniciar_arrasto(self, e):
-        self.canvas.focus_set(); self._arrasto = (e.x, e.y, self.pan_x, self.pan_y)
+        self.canvas.focus_set()
+        self._arrasto = (e.x, e.y, self.pan_x, self.pan_y)
     def _arrastar(self, e):
         if self._arrasto and self.zoom > 1.0:
             x, y, px, py = self._arrasto

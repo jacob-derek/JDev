@@ -850,7 +850,8 @@ def main(argv=None) -> int:
         print(f"jgrid: {exc}", file=sys.stderr)
         return 3
     FG, BG = g.p.fg, g.p.bg
-    estilo = lambda fg=FG, bg=BG, n=0, i=0, s=0, r=0: (fg, bg, n, i, s, r)
+    def estilo(fg=FG, bg=BG, n=0, i=0, s=0, r=0):
+        return fg, bg, n, i, s, r
     g.desenhar_linha(0, [(estilo("#7aa2f7", n=1), "JGRID"), (estilo(), "  Ctrl+Q fecha")])
     g.desenhar_linha(1, [(estilo("#9ece6a"), "verde "), (estilo(i=1), "italico "), (estilo(s=1), "sublinhado "),
                          (estilo("#1a1b26", "#e0af68"), " fundo ")])

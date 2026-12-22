@@ -995,7 +995,6 @@ class StatusBar(tk.Canvas):
         livre = W - 2 * GAP - (wsw + GAP if wsw else 0) - (cw + GAP)
         manter = escolher_direita({k: self._medir(sg) + 2 * self.PAD + GAP for k, sg in right}, livre)
         right = [(k, sg) for k, sg in right if k in manter]
-        larg_dir = sum(self._medir(sg) + 2 * self.PAD + GAP for _k, sg in right)
         modo_wm = est.get("mode")
         split = est.get("split")
         janelas = d.get("janelas")                 # None = sem python-xlib: volta ao título da janela ativa

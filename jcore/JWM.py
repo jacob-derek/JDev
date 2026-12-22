@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from jcore.jtile import Arvore, vizinho  # mosaico em árvore
+
 try:
     from Xlib import X, XK, display, error, protocol
 except ImportError as exc:
@@ -36,7 +38,6 @@ except ImportError as exc:
     raise SystemExit(2) from exc
 
 APP_DIR = Path(__file__).resolve().parent.parent
-from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
     import jcore.jrandr as jrandr  # noqa: E402
 except ImportError:
