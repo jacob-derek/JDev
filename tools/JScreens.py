@@ -8,15 +8,15 @@ JScreens - organiza os monitores com o mouse e salva a disposicao.
     python3 JScreens.py --save     salva a disposicao atual como padrao
 
 Config: ~/.config/jdev/screens.json (JSCREENS_CONFIG muda o caminho)
+Motor: jcrtc (RandR direto pelo python-xlib). Nenhum subprocess de xrandr/cvt em nenhum caminho.
 Teclas na janela: setas movem o monitor (10 px; Shift 100 px), Tab troca de monitor, Esc fecha.
 
-Vive em tools/ (ferramenta). A parte de cima do arquivo (parse, montar_args, encaixar...) nao usa Tk: tem testes em tests/.
+Vive em tools/ (ferramenta). A parte de cima do arquivo (encaixar, juntar, alinhar...) nao usa Tk: tem testes em tests/.
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +28,8 @@ _AQUI = Path(__file__).resolve().parent
 for _p in (_AQUI, _AQUI.parent):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
+
+import jcore.jcrtc as jcrtc  # noqa: E402  (motor RandR; fica na raiz do JDev)
 
 ROTACOES = ("normal", "left", "right", "inverted")
 ROTULOS = {"normal": "Normal", "left": "Esquerda", "right": "Direita", "inverted": "Invertido"}
@@ -69,7 +71,7 @@ def salvar_config(cfg: dict, caminho: Path | None = None) -> Path:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  xrandr: ler o estado
+#  Saida, tamanho efetivo e foto do estado (o motor e o jcrtc; aqui nao ha parser de xrandr)
 # ══════════════════════════════════════════════════════════════════════════════
 @dataclass
 class Saida:
@@ -86,63 +88,6 @@ class Saida:
     taxa: float | None = None
     modos: dict[str, list[float]] = field(default_factory=dict)   # "1600x900" -> [60.0, 59.9]
     alias: dict[str, str] = field(default_factory=dict)           # "1600x900" -> "1600x900_60.00" (modo criado)
-
-
-_GEOM = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
-_MODO = re.compile(r"^\s+(\d+x\d+)(\S*)\s+(.*)$")
-_TAXA = re.compile(r"^(\d+(?:\.\d+)?)([*+]*)$")
-
-
-def parse_query(texto: str) -> list[Saida]:
-    """Interpreta a saida de `xrandr --query`."""
-    saidas: list[Saida] = []
-    atual: Saida | None = None
-    for linha in texto.splitlines():
-        if not linha.strip() or linha.startswith("Screen"):
-            continue
-        if not linha[0].isspace():
-            tok = linha.split()
-            if len(tok) < 2 or tok[1] not in ("connected", "disconnected"):
-                atual = None
-                continue
-            atual = Saida(nome=tok[0], conectada=tok[1] == "connected")
-            saidas.append(atual)
-            i = 2
-            if i < len(tok) and tok[i] == "primary":
-                atual.primaria = True
-                i += 1
-            if i < len(tok):
-                m = _GEOM.match(tok[i])
-                if m:
-                    atual.ativa = True
-                    atual.w, atual.h, atual.x, atual.y = (int(g) for g in m.groups())
-                    i += 1
-                    if i < len(tok) and tok[i] in ROTACOES:
-                        atual.rotacao = tok[i]
-            continue
-        if atual is None:
-            continue
-        m = _MODO.match(linha)
-        if not m:
-            continue
-        base, sufixo, resto = m.groups()
-        if sufixo.startswith("_"):
-            atual.alias[base] = base + sufixo
-        taxas = atual.modos.setdefault(base, [])
-        for t in resto.split():
-            mt = _TAXA.match(t)
-            if not mt:
-                continue
-            taxa = float(mt.group(1))
-            if taxa not in taxas:
-                taxas.append(taxa)
-            if "*" in mt.group(2):
-                atual.modo, atual.taxa = base, taxa
-    for s in saidas:
-        if s.ativa and s.modo is None and s.w and s.h:      # modo atual sem asterisco: deduz pela geometria
-            w, h = (s.h, s.w) if s.rotacao in ("left", "right") else (s.w, s.h)
-            s.modo = f"{w}x{h}"
-    return saidas
 
 
 def tamanho_efetivo(modo: str | None, rotacao: str) -> tuple[int, int]:
@@ -167,126 +112,46 @@ def config_de_saidas(saidas: list[Saida]) -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  xrandr: montar o comando
+#  Motor: jcrtc (sem subprocess)
 # ══════════════════════════════════════════════════════════════════════════════
-def _rot(e: dict) -> str:
-    r = e.get("rotacao", "normal")
-    return r if r in ROTACOES else "normal"
-
-
-def montar_args(cfg: dict, saidas: list[Saida]) -> list[str]:
-    """Argumentos do xrandr (um unico comando, com todas as saidas).
-
-    - monitor da config que nao esta conectado: ignorado
-    - monitor conectado que nao esta na config: vai para a direita, no modo automatico
-    - posicoes sao deslocadas para o canto 0x0 (sem espaco vazio para o mouse escapar)
-    """
-    conectadas = {s.nome: s for s in saidas if s.conectada}
-    cfg_s = cfg.get("saidas", {})
-    ativos: list[tuple[str, dict]] = []
-    desligar: list[str] = []
-    for nome, e in cfg_s.items():
-        if nome not in conectadas:
-            continue
-        if e.get("ativa", True):
-            ativos.append((nome, e))
-        else:
-            desligar.append(nome)
-    extras = [n for n in conectadas if n not in cfg_s]
-    for s in saidas:
-        if not s.conectada and s.ativa:
-            desligar.append(s.nome)
-    if not ativos and not extras:
-        return []
-
-    minx = min((int(e.get("x", 0)) for _, e in ativos), default=0)
-    miny = min((int(e.get("y", 0)) for _, e in ativos), default=0)
-    primaria = next((n for n, e in ativos if e.get("primaria")), None)
-    if primaria is None:
-        primaria = ativos[0][0] if ativos else extras[0]
-
-    args: list[str] = []
-    direita, borda = None, None
-    for nome, e in ativos:
-        s = conectadas[nome]
-        modo, taxa, rot = e.get("modo"), e.get("taxa"), _rot(e)
-        x, y = int(e.get("x", 0)) - minx, int(e.get("y", 0)) - miny
-        args += ["--output", nome]
-        if modo and modo in s.modos:
-            nome_modo = s.alias.get(modo, modo)
-            args += ["--mode", nome_modo]
-            if taxa and nome_modo == modo and any(abs(taxa - r) < 0.05 for r in s.modos[modo]):
-                args += ["--rate", f"{float(taxa):g}"]
-        else:
-            args.append("--auto")
-        args += ["--rotate", rot, "--pos", f"{x}x{y}"]
-        if nome == primaria:
-            args.append("--primary")
-        w, _h = tamanho_efetivo(modo, rot)
-        if borda is None or x + w > borda:
-            direita, borda = nome, x + w
-    for n in extras:
-        args += ["--output", n, "--auto", "--rotate", "normal"]
-        if direita:
-            args += ["--right-of", direita]
-        else:
-            args += ["--pos", "0x0"]
-        if n == primaria:
-            args.append("--primary")
-        direita = n
-    for n in desligar:
-        args += ["--output", n, "--off"]
-    return args
-
-
-def rodar(cmd: list[str], timeout: float = 15.0) -> tuple[int, str]:
-    """Roda um comando; devolve (codigo, stdout + stderr)."""
+def _abrir_x():
+    """(dpy, raiz) pelo python-xlib. Levanta jcrtc.JCrtcErro com mensagem clara."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return (127, str(exc))
-    return (r.returncode, (r.stdout or "") + (r.stderr or ""))
+        from Xlib import display
+    except ImportError as exc:
+        raise jcrtc.JCrtcErro("python-xlib nao esta instalado") from exc
+    try:
+        dpy = display.Display()
+    except Exception as exc:
+        raise jcrtc.JCrtcErro(f"nao consegui abrir o display X: {type(exc).__name__}: {exc}") from exc
+    return dpy, dpy.screen().root
 
 
-def garantir_modos(cfg: dict, saidas: list[Saida], runner=rodar, log=print) -> None:
-    """Cria com cvt os modos que o monitor nao anuncia (ex.: VGA em 1600x900)."""
-    por_nome = {s.nome: s for s in saidas if s.conectada}
-    for nome, e in cfg.get("saidas", {}).items():
-        s = por_nome.get(nome)
-        modo = e.get("modo")
-        if s is None or not e.get("ativa", True) or not modo or modo in s.modos or "x" not in modo:
-            continue
-        w, h = modo.split("x", 1)
-        taxa = str(int(float(e.get("taxa") or 60)))
-        rc, out = runner(["cvt", w, h, taxa])
-        m = re.search(r'^Modeline "([^"]+)"\s+(.*)$', out, re.M) if rc == 0 else None
-        if not m:
-            log(f"{nome}: modo {modo} indisponivel e sem cvt; usando automatico")
-            continue
-        nome_modo, params = m.group(1), m.group(2).split()
-        runner(["xrandr", "--newmode", nome_modo, *params])
-        rc2, _ = runner(["xrandr", "--addmode", nome, nome_modo])
-        if rc2 == 0:
-            s.modos.setdefault(modo, []).append(float(taxa))
-            s.alias[modo] = nome_modo
-            log(f"{nome}: modo {modo} criado ({nome_modo})")
-
-
-def aplicar_config(cfg: dict, runner=rodar, log=print) -> int:
-    """Aplica a config. 0 = ok, 2 = nada a aplicar, 3 = falhou."""
-    rc, out = runner(["xrandr", "--query"])
-    if rc != 0:
-        log(f"xrandr --query falhou: {out.strip()}")
-        return 3
-    saidas = parse_query(out)
-    garantir_modos(cfg, saidas, runner, log)
-    args = montar_args(cfg, saidas)
-    if not args:
-        log("nenhum monitor a configurar")
+def aplicar_config(cfg: dict, dpy=None, log=print) -> int:
+    """Aplica a config pelo jcrtc. 0 = ok, 2 = recusada (nada foi tocado), 3 = falhou (ja revertida se deu)."""
+    proprio = dpy is None
+    try:
+        if proprio:
+            dpy, raiz = _abrir_x()
+        else:
+            raiz = dpy.screen().root
+        res = jcrtc.aplicar(dpy, raiz, cfg)
+    except jcrtc.JCrtcRecusa as exc:
+        log(f"recusado: {exc}")
         return 2
-    rc, out = runner(["xrandr", *args])
-    log(("ok: xrandr " if rc == 0 else f"FALHOU ({rc}): xrandr ") + " ".join(args) + ("" if rc == 0 else f"\n{out.strip()}"))
-    return 0 if rc == 0 else 3
+    except jcrtc.JCrtcErro as exc:
+        log(f"FALHOU: {exc}")
+        return 3
+    finally:
+        if proprio and dpy is not None:
+            try:
+                dpy.close()
+            except Exception:
+                pass
+    for msg in res.avisos:
+        log(msg)
+    log(f"ok: {len(res.passos)} passo(s) ({', '.join(jcrtc.descrever(p) for p in res.passos) or 'tela ja estava assim'})")
+    return 0
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -403,7 +268,7 @@ def _cores() -> dict:
                   foco="#b04a67", sobre="#fbe9ef", linha="#292e42", verde="#9ece6a", amarelo="#e0af68",
                   vermelho="#f7768e")
     try:
-        import jtheme
+        import jcore.jtheme as jtheme
         t = jtheme.T
         return dict(bg=t["bg"], fundo=t["bg_deep"], painel=t["bg_alt"], hover=t["bg_hover"], fg=t["fg_bright"],
                     dim=t["dim"], foco=t["focus"], sobre=t["on_accent"], linha=t["line"], verde=t["green"],
@@ -440,6 +305,7 @@ class App:
         self.escala = 0.1
         self.desloc = (0.0, 0.0)
         self.arrasto: tuple[str, float, float] | None = None
+        self.dpy = None                  # conexao do jcrtc (aberta na primeira leitura)
         self.aqui = _AQUI
         self._montar()
         self.recarregar()
@@ -534,12 +400,18 @@ class App:
         om["menu"].configure(bg=c["painel"], fg=c["fg"], font=self.f)
 
     # ── dados ──
-    def _query(self) -> list[Saida]:
-        rc, out = rodar(["xrandr", "--query"])
-        return parse_query(out) if rc == 0 else []
+    def _x(self):
+        """(dpy, raiz) do jcrtc; abre a conexao uma vez."""
+        if self.dpy is None:
+            self.dpy = _abrir_x()[0]
+        return self.dpy, self.dpy.screen().root
 
     def recarregar(self):
-        self.saidas = [s for s in self._query() if s.conectada]
+        try:
+            self.saidas = [s for s in jcrtc.ler(*self._x()).saidas if s.conectada]
+            erro = None
+        except jcrtc.JCrtcErro as exc:
+            self.saidas, erro = [], str(exc)
         self.est = {}
         for s in self.saidas:
             modo = s.modo or next(iter(s.modos), None)
@@ -547,7 +419,8 @@ class App:
                                 "x": s.x, "y": s.y, "primaria": s.primaria}
         self._posicionar_inativos()
         self.sel = next((n for n in self.est if self.est[n]["ativa"]), next(iter(self.est), None))
-        self.dizer(f"{len(self.saidas)} monitor(es) conectado(s)" if self.saidas else "xrandr nao retornou monitores")
+        self.dizer(f"{len(self.saidas)} monitor(es) conectado(s)" if self.saidas
+                   else (f"JCRTC falhou: {erro}" if erro else "nenhum monitor conectado"))
         self._painel()
         self.desenhar()
 
@@ -647,7 +520,7 @@ class App:
         modos = list(s.modos) if s else []
         if e["modo"] and e["modo"] not in modos:
             modos.insert(0, e["modo"])
-        for extra in MODOS_EXTRA:        # modos comuns que o monitor pode nao anunciar (criados com cvt ao aplicar)
+        for extra in MODOS_EXTRA:        # modos comuns que o monitor pode nao anunciar (o jcrtc cria ao aplicar)
             if extra not in modos:
                 modos.append(extra)
         modos.sort(key=lambda m: -(tamanho_efetivo(m, "normal")[0] * tamanho_efetivo(m, "normal")[1]))
@@ -793,18 +666,24 @@ class App:
             subprocess.Popen(["sh", str(alvo)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def aplicar(self, salvar=False):
-        antes = config_de_saidas(self._query())
         cfg = self.config_atual()
-        logs: list[str] = []
-        rc = aplicar_config(cfg, log=logs.append)
-        if rc != 0:
-            self.dizer("falhou: " + (logs[-1].splitlines()[-1] if logs else "xrandr"))
+        try:
+            res = jcrtc.aplicar(*self._x(), cfg)
+        except jcrtc.JCrtcRecusa as exc:
+            self.dizer(f"recusado: {exc}")
             return
+        except jcrtc.JCrtcErro as exc:
+            self.dizer(f"falhou: {exc}")
+            if getattr(exc, "revertido", None) is False:         # nao voltou: mostra o que o X tem de verdade
+                self.root.after(400, self.recarregar)
+            return
+        if res.avisos:
+            self.dizer("; ".join(res.avisos))
         self._wallpaper()
         self.root.after(400, self.recarregar)
-        self._confirmar(antes, cfg if salvar else None)
+        self._confirmar(res.foto, cfg if salvar else None)
 
-    def _confirmar(self, antes, cfg_salvar):
+    def _confirmar(self, foto, cfg_salvar):
         tk, c = self.tk, self.c
         win = tk.Toplevel(self.root)
         win.title("Manter?")
@@ -819,11 +698,15 @@ class App:
             if feito[0]:
                 return
             feito[0] = True
-            aplicar_config(antes)
+            try:
+                jcrtc.reverter(*self._x(), foto)
+                msg = "revertido"
+            except jcrtc.JCrtcErro as exc:
+                msg = f"nao consegui reverter: {exc}"
             self._wallpaper()
             win.destroy()
             self.root.after(400, self.recarregar)
-            self.dizer("revertido")
+            self.dizer(msg)
 
         def manter(_e=None):
             if feito[0]:
@@ -855,7 +738,14 @@ class App:
         tique()
 
     def rodar(self):
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            if self.dpy is not None:
+                try:
+                    self.dpy.close()
+                except Exception:
+                    pass
 
 
 def _log(msg: str) -> None:
@@ -891,11 +781,16 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return aplicar_config(cfg, log=_log)
     if "--show" in args or "--save" in args:
-        rc, out = rodar(["xrandr", "--query"])
-        if rc != 0:
-            _log("JScreens: xrandr --query falhou")
+        try:
+            dpy, raiz = _abrir_x()
+            try:
+                est = jcrtc.ler(dpy, raiz)
+            finally:
+                dpy.close()
+        except jcrtc.JCrtcErro as exc:
+            _log(f"JScreens: {exc}")
             return 3
-        cfg = config_de_saidas(parse_query(out))
+        cfg = config_de_saidas(est.saidas)
         if "--save" in args:
             print(f"salvo em {salvar_config(cfg)}")
         else:

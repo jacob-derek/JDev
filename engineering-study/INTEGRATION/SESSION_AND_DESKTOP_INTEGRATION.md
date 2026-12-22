@@ -15,13 +15,13 @@ flowchart TD
   Layout --> Wallpaper[jwm-wallpaper]
   Session --> Picom[optional picom]
   Session --> Toast[optional JToast]
-  Session -. optional .-> Doodles[jdoodles.py]
-  Session -. optional .-> Birds[jbirds.py startup overlay]
-  Session --> WM[exec JWM.py]
+  Session -. optional .-> Doodles[jcore/jdoodles.py]
+  Session -. optional .-> Birds[jcore/jbirds.py startup overlay]
+  Session --> WM[exec jcore/JWM.py]
   Birds -. waits for cache marker .-> Desk[JDesk ready]
 ```
 
-`start-jwm` resolves its path through symlinks, verifies `startx` and Python Xlib, chooses the first unused X socket from `:0` through `:9`, and replaces itself with `startx ... jwm-session ... -nolisten tcp` ([start-jwm:1-38](../../start-jwm#L1)). Its usage comment says `--no-ui` means no JDesk and no JBar, but actual JWM argument behavior differs: current `JWM.py` has a clean mode that launches standalone JBar without JDesk; `--bare` omits both. The CLI/help mismatch was captured in the JWM chapter and should be understood before relying on the wrapper comment.
+`start-jwm` resolves its path through symlinks, verifies `startx` and Python Xlib, chooses the first unused X socket from `:0` through `:9`, and replaces itself with `startx ... jwm-session ... -nolisten tcp` ([start-jwm:1-38](../../start-jwm#L1)). Its usage comment says `--no-ui` means no JDesk and no JBar, but actual JWM argument behavior differs: current `jcore/JWM.py` has a clean mode that launches standalone JBar without JDesk; `--bare` omits both. The CLI/help mismatch was captured in the JWM chapter and should be understood before relying on the wrapper comment.
 
 `jwm-session` creates a D-Bus session with `dbus-run-session` only when no bus address exists, then logs startup to `$XDG_CACHE_HOME/jwm-session.log` or `~/.cache/jwm-session.log`. It sets cursor defaults, attempts `jwm-layout`, optionally starts picom if installed and configured (trying xrender if the configured launch dies quickly), starts JToast only with a session bus and importable jeepney, then `exec`s JWM ([jwm-session:1-51](../../jwm-session#L1)). The `exec` preserves signal/process ownership for the WM as the foreground session process.
 
@@ -33,7 +33,7 @@ flowchart TD
 
 After layout, the script calls `jwm-wallpaper`. The wallpaper script selects a single `JWM_WALLPAPER` image or per-orientation images under `$XDG_CONFIG_HOME/jdev` (horizontal/vertical, with generic fallbacks), reads actual post-rotation monitor geometry from xrandr, and applies with xwallpaper per output when available, then feh, then hsetroot ([jwm-wallpaper:1-174](../../jwm-wallpaper#L1)). The wallpaper is on the X root; JDesk covers the primary monitor, so it is most visible on secondary screens. All paths log to the session log and generally fail softly.
 
-`scripts/xephyr-test.sh` is the isolated manual path: it requires an existing X display and Xephyr, finds a free nested display, starts Xephyr, and launches `JWM.py` inside it, cleaning the Xephyr process on exit ([scripts/xephyr-test.sh:1-33](../../scripts/xephyr-test.sh#L1)). It is the safe place for future visual/shutdown experiments; no such runtime test was run during this study.
+`scripts/xephyr-test.sh` is the isolated manual path: it requires an existing X display and Xephyr, finds a free nested display, starts Xephyr, and launches `jcore/JWM.py` inside it, cleaning the Xephyr process on exit ([scripts/xephyr-test.sh:1-33](../../scripts/xephyr-test.sh#L1)). It is the safe place for future visual/shutdown experiments; no such runtime test was run during this study.
 
 ## File chooser portal bridge
 

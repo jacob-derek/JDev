@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jcat
-import jcatsprite as sp
+import jcore.jcat as jcat
+import jcore.jcatsprite as sp
 
 
 class T(unittest.TestCase):

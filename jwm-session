@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 
 # Barramento D-Bus de sessão: o JToast (e qualquer app que mande notificação) precisa dele. Sem ele
 # o Xorg sobe "pelado". Se faltar, reexecuta esta mesma sessão dentro de um dbus-run-session.
@@ -13,18 +15,65 @@ LOG=${XDG_CACHE_HOME:-$HOME/.cache}/jwm-session.log
 mkdir -p "$(dirname -- "$LOG")" 2>/dev/null || true
 printf '%s %s\n' "$(date '+%F %T')" "sessão iniciada (DISPLAY=${DISPLAY:-?})" >> "$LOG" 2>/dev/null || true
 
+# Barramento entre os programas (jcode, jfiles...). Em segundo plano: nunca atrasa a sessão.
+# Vale em qualquer modo, inclusive --bare. JBUS=0 desliga. Morre junto com o JWM ($$ vira ele no exec).
+if [ "${JBUS:-1}" != "0" ] && [ -f "$HERE/jcore/jipc.py" ]; then
+    python3 "$HERE/jcore/jipc.py" barramento --pai $$ >> "$LOG" 2>&1 &
+fi
+
 # Layout padrão do teclado: português do Brasil.
 if command -v setxkbmap >/dev/null 2>&1; then
     setxkbmap -layout br >> "$LOG" 2>&1 || true
 fi
 
+# Compositor: TooPrettyComposer (TPC) por padrao, picom de reserva.
+# JCOMPOSITOR=picom volta pro picom; JCOMPOSITOR=nenhum desliga os dois.
+# Se o TPC falhar ao subir, cai pro picom sozinho: sessao nunca fica sem compositor por acidente.
+sobe_picom() {
+    PICOM_CONF=${XDG_CONFIG_HOME:-$HOME/.config}/picom/picom.conf
+    if ! command -v picom >/dev/null 2>&1; then
+        printf '%s %s\n' "$(date '+%F %T')" "picom nao instalado; seguindo sem compositor" >> "$LOG" 2>/dev/null || true
+    elif [ ! -f "$PICOM_CONF" ]; then
+        printf '%s %s\n' "$(date '+%F %T')" "sem $PICOM_CONF; picom nao iniciado" >> "$LOG" 2>/dev/null || true
+    elif ! pgrep -x picom >/dev/null 2>&1; then
+        picom --config "$PICOM_CONF" >> "$LOG" 2>&1 &
+        PICOM_PID=$!
+        sleep 0.3
+        if ! kill -0 "$PICOM_PID" 2>/dev/null; then
+            printf '%s %s\n' "$(date '+%F %T')" "picom (glx) falhou; tentando xrender" >> "$LOG" 2>/dev/null || true
+            picom --config "$PICOM_CONF" --backend xrender >> "$LOG" 2>&1 &
+        fi
+    fi
+}
+case "${JCOMPOSITOR:-tpc}" in
+    nenhum) ;;
+    picom) sobe_picom ;;
+    *)
+        if [ -f "$HERE/tpc.c" ] && { [ ! -x "$HERE/tpc" ] || [ "$HERE/tpc.c" -nt "$HERE/tpc" ]; }; then
+            gcc -O2 -o "$HERE/tpc" "$HERE/tpc.c" -lX11 -lXrender -lXcomposite -lXfixes -lXdamage -lXext >> "$LOG" 2>&1 || true
+        fi
+        if [ -x "$HERE/tpc" ] && ! pgrep -x tpc >/dev/null 2>&1; then
+            "$HERE/tpc" "${JTPC_OPACIDADE:-0.88}" >> "$LOG" 2>&1 &
+            TPC_PID=$!
+            sleep 0.3
+            if ! kill -0 "$TPC_PID" 2>/dev/null; then
+                printf '%s %s\n' "$(date '+%F %T')" "TPC falhou; caindo pro picom" >> "$LOG" 2>/dev/null || true
+                sobe_picom
+            fi
+        elif ! pgrep -x tpc >/dev/null 2>&1; then
+            printf '%s %s\n' "$(date '+%F %T')" "TPC nao encontrado; caindo pro picom" >> "$LOG" 2>/dev/null || true
+            sobe_picom
+        fi
+        ;;
+esac
+
 # Abertura com os passarinhos
-if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jbirds.py" ]; then
+if [ "${JBIRDS:-1}" != "0" ] && [ -f "$HERE/jcore/jbirds.py" ]; then
     PRONTO="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/pronto"
     CORTINA="${XDG_CACHE_HOME:-$HOME/.cache}/jdev/cortina"
     mkdir -p "$(dirname "$PRONTO")" && rm -f "$PRONTO" "$CORTINA"
-    case " $* " in *" --no-ui "*) python3 "$HERE/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
-        *) python3 "$HERE/jbirds.py" >> "$LOG" 2>&1 & ;;
+    case " $* " in *" --no-ui "*) python3 "$HERE/jcore/jbirds.py" --sem-ui >> "$LOG" 2>&1 & ;;
+        *) python3 "$HERE/jcore/jbirds.py" >> "$LOG" 2>&1 & ;;
     esac
     i=0   # espera a cortina subir (no máximo 2 s) antes de mexer em monitor/wallpaper
     while [ ! -f "$CORTINA" ] && [ "$i" -lt 40 ]; do sleep 0.05; i=$((i+1)); done
@@ -42,40 +91,29 @@ if [ -f "$HERE/jwm-layout" ]; then
         printf '%s %s\n' "$(date '+%F %T')" "jwm-layout falhou" >> "$LOG" 2>/dev/null || true
 fi
 
-# Compositor leve (sem sombras, blur ou animações de janela).
-PICOM_CONF=${XDG_CONFIG_HOME:-$HOME/.config}/picom/picom.conf
-if ! command -v picom >/dev/null 2>&1; then
-    printf '%s %s\n' "$(date '+%F %T')" "picom não instalado; seguindo sem compositor" >> "$LOG" 2>/dev/null || true
-elif [ ! -f "$PICOM_CONF" ]; then
-    printf '%s %s\n' "$(date '+%F %T')" "sem $PICOM_CONF; picom não iniciado" >> "$LOG" 2>/dev/null || true
-elif ! pgrep -x picom >/dev/null 2>&1; then
-    picom --config "$PICOM_CONF" >> "$LOG" 2>&1 &
-    PICOM_PID=$!
-    sleep 0.3
-    if ! kill -0 "$PICOM_PID" 2>/dev/null; then
-        printf '%s %s\n' "$(date '+%F %T')" "picom (glx) falhou; tentando xrender" >> "$LOG" 2>/dev/null || true
-        picom --config "$PICOM_CONF" --backend xrender >> "$LOG" 2>&1 &
-    fi
+# Brilho dos monitores (gravado por `brilho`): reaplica depois do layout, que pode zerar o xrandr.
+if [ -f "$HERE/jcore/jbrilho.py" ]; then
+    python3 "$HERE/jcore/jbrilho.py" restaurar >> "$LOG" 2>&1 || true
 fi
 
 # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
 case " $* " in *" --no-ui "*) ;; *)
     # Boas-vindas + avisos de "app aberto" (JHELLO=0 desliga)
-    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        python3 "$HERE/jhello.py" >> "$LOG" 2>&1 &
+    if [ "${JHELLO:-1}" != "0" ] && [ -f "$HERE/jcore/jhello.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        python3 "$HERE/jcore/jhello.py" >> "$LOG" 2>&1 &
     fi ;;
 esac
 
 # Notificações (JToast): opcional. Sem o jeepney ou sem barramento, só registra no log e segue.
-if [ -f "$HERE/JToast.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && python3 -c 'import jeepney' >/dev/null 2>&1; then
-    python3 "$HERE/JToast.py" >> "$LOG" 2>&1 &
+if [ -f "$HERE/jcore/JToast.py" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && python3 -c 'import jeepney' >/dev/null 2>&1; then
+    python3 "$HERE/jcore/JToast.py" >> "$LOG" 2>&1 &
 else
     printf '%s %s\n' "$(date '+%F %T')" "JToast não iniciado (sem D-Bus de sessão ou sem jeepney)" >> "$LOG" 2>/dev/null || true
 fi
 
 # Doodles de borboleta, vagalumes e fantasma!
-if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
-    python3 "$HERE/jdoodles.py" >> "$LOG" 2>&1 &
+if [ "${JDOODLES:-1}" != "0" ] && [ -f "$HERE/jcore/jdoodles.py" ] && python3 -c 'import Xlib' 2>/dev/null; then
+    python3 "$HERE/jcore/jdoodles.py" >> "$LOG" 2>&1 &
 fi
 
 # Ponte Muzi -> JToast (MUZI=0 desliga)
@@ -83,4 +121,4 @@ if [ "${MUZI:-1}" != "0" ] && [ -f "$HERE/tools/muzi/muzi-sobe.sh" ]; then
     MUZI_PONTE_REDE=1 sh "$HERE/tools/muzi/muzi-sobe.sh" >> "$LOG" 2>&1 || true
 fi
 
-exec python3 "$HERE/JWM.py" "$@"
+exec python3 "$HERE/jcore/JWM.py" "$@"

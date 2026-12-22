@@ -2,7 +2,7 @@
 """
 JSlides - visualizador de apresentações para o JDesk (Fase 4).
 
-    python JSlides.py arquivo.pptx|.ppt|.odp|.pdf
+    python JSlides.py arquivo.pptx|.ppt|.odp|.pdf|.epub
 
 Como funciona
   * PDF:  aberto direto com PyMuPDF e desenhado no tamanho exato do painel (nítido).
@@ -48,7 +48,7 @@ except ImportError:
 
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jdesk" / "slides"
 CACHE_MAX = 40  # PDFs convertidos mantidos em cache
-EXT_PDF = {".pdf"}
+EXT_PDF = {".pdf", ".epub"}
 EXT_OFFICE = {".pptx", ".ppt", ".odp", ".pps", ".ppsx", ".potx"}
 
 # Tokyo Night
@@ -198,6 +198,9 @@ class SlidesPane(tk.Frame):
         self.mostrar_notas = False
         self.tela_limpa = False
         self.grade_sel = 0
+        self.zoom = 1.0
+        self.pan_x = self.pan_y = 0
+        self._arrasto = None
         self._img = None
         self._cache_img: dict = {}
         self._grade_imgs: dict = {}
@@ -206,7 +209,9 @@ class SlidesPane(tk.Frame):
         self._redesenho = None
 
         self.canvas.bind("<Key>", self.on_key)
-        self.canvas.bind("<Button-1>", lambda e: self.canvas.focus_set())
+        self.canvas.bind("<Button-1>", self._iniciar_arrasto)
+        self.canvas.bind("<B1-Motion>", self._arrastar)
+        self.canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "_arrasto", None))
         self.canvas.bind("<Configure>", self._ao_redimensionar)
         self.canvas.bind("<MouseWheel>", lambda e: self.ir(-1 if e.delta > 0 else 1))
         self.canvas.bind("<Button-4>", lambda e: self.ir(-1))
@@ -298,6 +303,8 @@ class SlidesPane(tk.Frame):
             return self._erro("PyMuPDF não instalado: pip install pymupdf")
         try:
             self.doc = fitz.open(str(pdf))
+            if pdf.suffix.lower() == ".epub" and hasattr(self.doc, "layout"):
+                self.doc.layout(width=800, height=1100, fontsize=13)
         except Exception as exc:  # noqa: BLE001
             return self._erro(f"Não consegui abrir o PDF: {exc}")
         self.total, self.pagina, self.modo, self.msg = len(self.doc), 0, "slide", ""
@@ -384,6 +391,17 @@ class SlidesPane(tk.Frame):
             self._abrir_grade()
         elif ks == "n":
             self._alternar_notas()
+        elif ks in ("plus", "equal", "KP_Add"):
+            self.zoom = min(3.0, round(self.zoom + 0.25, 2))
+            self.desenhar()
+        elif ks in ("minus", "underscore", "KP_Subtract"):
+            self.zoom = max(1.0, round(self.zoom - 0.25, 2))
+            if self.zoom == 1.0: self.pan_x = self.pan_y = 0
+            self.desenhar()
+        elif ks in ("0", "KP_0"):
+            self.zoom = 1.0
+            self.pan_x = self.pan_y = 0
+            self.desenhar()
         elif ks == "f":
             self._tela_limpa()
         elif ks == "r" and self.caminho:
@@ -434,6 +452,15 @@ class SlidesPane(tk.Frame):
             self.on_fullscreen(self.tela_limpa)
         self.desenhar()
 
+    def _iniciar_arrasto(self, e):
+        self.canvas.focus_set()
+        self._arrasto = (e.x, e.y, self.pan_x, self.pan_y)
+    def _arrastar(self, e):
+        if self._arrasto and self.zoom > 1.0:
+            x, y, px, py = self._arrasto
+            self.pan_x, self.pan_y = px + e.x - x, py + e.y - y
+            self.desenhar()
+
     # ── desenho ───────────────────────────────────────────────────────────
     def _ao_redimensionar(self, _e):
         if self._redesenho:
@@ -464,13 +491,13 @@ class SlidesPane(tk.Frame):
         self._status()
 
     def _desenhar_pdf(self, w, h):
-        chave = (self.pagina, w, h)
+        chave = (self.pagina, w, h, self.zoom)
         img = self._cache_img.get(chave)
         if img is None:
             try:
                 page = self.doc[self.pagina]
                 r = page.rect
-                esc = min((w - 8) / r.width, (h - 8) / r.height)
+                esc = min((w - 8) / r.width, (h - 8) / r.height) * self.zoom
                 pix = page.get_pixmap(matrix=fitz.Matrix(esc, esc), alpha=False)
                 img = tk.PhotoImage(data=pix.tobytes("ppm"))
             except Exception as exc:  # noqa: BLE001
@@ -481,7 +508,7 @@ class SlidesPane(tk.Frame):
                 self._cache_img.clear()
             self._cache_img[chave] = img
         self._img = img
-        self.canvas.create_image(w // 2, h // 2, image=img)
+        self.canvas.create_image(w // 2 + self.pan_x, h // 2 + self.pan_y, image=img)
 
     def _desenhar_texto(self, w, h):
         s = self.texto[self.pagina]
@@ -510,7 +537,7 @@ class SlidesPane(tk.Frame):
         elif self.aviso:
             partes.append(self.aviso)
         else:
-            partes.append("←→ navegar · g ir · o grade · n notas · f limpa · r recarrega · q fecha")
+            partes.append("←→ navegar · g ir · o grade · +/- zoom · arrastar move · 0 zera · n notas · f limpa · q fecha")
         self.status.configure(text="   ·   ".join(p for p in partes if p))
 
     # ── grade de miniaturas ───────────────────────────────────────────────
@@ -571,7 +598,7 @@ class SlidesPane(tk.Frame):
 # ══════════════════════════════════════════════════════════════════════════════
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Uso: python JSlides.py arquivo.pptx|.ppt|.odp|.pdf")
+        print("Uso: python JSlides.py arquivo.pptx|.ppt|.odp|.pdf|.epub")
         return 1
     root = tk.Tk()
     root.title("JSlides")

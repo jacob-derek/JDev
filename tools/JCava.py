@@ -12,7 +12,7 @@ JCava - cava com as cores do tema ativo do JDev.
     --fps N                      quadros por segundo (padrão 30: leve para o Tk)
     --fonte NOME                 fonte de áudio do Pulse (padrão: o monitor da saída padrão)
 
-As cores vêm do jtheme.py (o tema de `python3 jtheme.py set <nome>`); sem ele vale o Tokyo Night.
+As cores vêm do jtheme (o tema de `python3 jcore/jtheme.py set <nome>`); sem ele vale o Tokyo Night.
 Trocou de tema? Rode de novo (ou use --install de novo).
 
 Por que "noncurses": o modo ncurses do cava redefine a paleta do terminal (sequência OSC 4), que o
@@ -32,7 +32,7 @@ for _p in (AQUI.parent, AQUI):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 try:
-    import jtheme as _t
+    import jcore.jtheme as _t
 except ImportError:
     _t = None
 
@@ -116,7 +116,7 @@ def gerar(estilo="chama", fps=30, fonte=None):
     cores, fg = paleta(estilo)
     linhas = [
         f"# Gerado por tools/JCava.py a partir do tema do JDev: {nome_do_tema()} (estilo {estilo}).",
-        "# Mude o tema com `python3 jtheme.py set <nome>` e rode o JCava de novo.",
+        "# Mude o tema com `python3 jcore/jtheme.py set <nome>` e rode o JCava de novo.",
         "",
         "[general]",
         f"framerate = {fps}",

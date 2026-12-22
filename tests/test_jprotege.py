@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jprotege as j
+import jcore.jprotege as j
 
 
 class T(unittest.TestCase):

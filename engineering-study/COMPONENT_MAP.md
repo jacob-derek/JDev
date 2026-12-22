@@ -6,39 +6,39 @@ This is the reconciled repository inventory for the completed static study. “C
 
 | Component | Main source / entry | Kind and observed relationships |
 |---|---|---|
-| JWM | `JWM.py` | X11 window manager; uses `jtile`, optional `jtheme`; launches JDesk (which hosts JBar), or standalone JBar in clean mode, plus JTerm/JRun shortcuts. |
-| JDesk | `JDesk.py` | Tk desktop/pane manager; embeds `JTerm.PtyPane`; imports JBar helpers; hosts JFiles, JShell, JCode, optional JClass/JSlides; owns JIPC server. |
-| JBar | `JBar.py` | Tk status bar, metrics, audio/player/brightness controls; imported by JDesk; uses `jpopup`, optional theme/psutil. |
-| JTerm | `JTerm.py` | Tk terminal emulator backed by PTY and pyte; standalone defaults to JShell; also provides JDesk pane widget. |
-| JCode | `JCode.py` | prompt_toolkit code editor; uses Pygments, optional `jtheme`, `jstatus`, `jicons`, JIPC. |
-| JShell | `JShell.py` | prompt_toolkit interactive shell; can launch JCode/JFiles/JClass and use JIPC; theme/icon optional. |
-| JFiles | `JFiles.py` | prompt_toolkit file manager/picker; logic in `jfcore.py`; optional image previews, theme/status/icons and JIPC. |
-| JRun | `JRun.py` | Tk application/command launcher; search, app discovery and arithmetic delegated to `jrcore.py`. |
-| JToast | `JToast.py` | D-Bus notification service and Tk notification UI; started conditionally by `jwm-session`. |
+| JWM | `jcore/JWM.py` | X11 window manager; uses `jtile`, optional `jtheme`; launches JDesk (which hosts JBar), or standalone JBar in clean mode, plus JTerm/JRun shortcuts. |
+| JDesk | `jcore/JDesk.py` | Tk desktop/pane manager; embeds `JTerm.PtyPane`; imports JBar helpers; hosts JFiles, JShell, JCode, optional JClass/JSlides; owns JIPC server. |
+| JBar | `jcore/JBar.py` | Tk status bar, metrics, audio/player/brightness controls; imported by JDesk; uses `jpopup`, optional theme/psutil. |
+| JTerm | `jcore/JTerm.py` | Tk terminal emulator backed by PTY and pyte; standalone defaults to JShell; also provides JDesk pane widget. |
+| JCode | `jcore/JCode.py` | prompt_toolkit code editor; uses Pygments, optional `jtheme`, `jstatus`, `jicons`, JIPC. |
+| JShell | `jcore/JShell.py` | prompt_toolkit interactive shell; can launch JCode/JFiles/JClass and use JIPC; theme/icon optional. |
+| JFiles | `jcore/JFiles.py` | prompt_toolkit file manager/picker; logic in `jcore/jfcore.py`; optional image previews, theme/status/icons and JIPC. |
+| JRun | `jcore/JRun.py` | Tk application/command launcher; search, app discovery and arithmetic delegated to `jcore/jrcore.py`. |
+| JToast | `jcore/JToast.py` | D-Bus notification service and Tk notification UI; started conditionally by `jwm-session`. |
 | JAnalyzer | `JAnalyzer.py` | Terminal Git/source/repository inspection tool; uses prompt_toolkit and Pygments. |
-| JCat and ambient animation | `jcatsprite.py`, `jdoodles.py`, `jbirds.py` | Cat sprites and JBar model, optional session doodles, and startup reveal; details in [JCat and ambient desktop animation](COMPONENTS/JCAT_AND_AMBIENT_DESKTOP.md). |
+| JCat and ambient animation | `jcore/jcatsprite.py`, `jcore/jdoodles.py`, `jcore/jbirds.py` | Cat sprites and JBar model, optional session doodles, and startup reveal; details in [JCat and ambient desktop animation](COMPONENTS/JCAT_AND_AMBIENT_DESKTOP.md). |
 | JRelogio | `tools/jrelogio.py` | Standalone pixel-art jungle clock/hourglass and countdown timer; pure rendering logic plus a Tk window, with focused tests under `tools/tests/`. |
 
-## Shared root modules and small utilities
+## `jcore/` package modules and small utilities
 
 | File | Responsibility / consumers |
 |---|---|
-| `jtile.py` | Tree tiling data structure and directional neighbor selection; imported by JWM. |
-| `jipc.py` | Authenticated loopback TCP messaging; JDesk server and app clients. |
-| `jtheme.py` | Shared theme definitions, terminal styles, theme persistence and validation. Many apps import optionally. |
-| `jstatus.py` | Shared terminal status formatting, language and Git branch lookup; JCode/JFiles. |
-| `jfcore.py` | File listing, paths, operations helpers, recents, Git marks/options; JFiles. |
-| `jrcore.py` | Desktop app discovery, ranking, caches, command parsing and safe arithmetic; JRun. |
-| `jicons.py` | Shared icon selection/mode; JFiles/JShell/JCode. |
-| `jlog.py` | Log path/rotation and repeated-message suppression helper. |
-| `jwall.py` | Optional wallpaper-derived chrome theme and cache; invoked by `jtheme` for wallpaper mode. See [shared infrastructure](INTEGRATION/SHARED_INFRASTRUCTURE.md#jtheme-and-jwall-role-based-theme-state). |
-| `jpopup.py` | JBar calendar and volume popup widgets (current source includes uncommitted additions). |
-| `jbash.py` | Persistent Bash process bridge used by root JShell; see [JShell/jbash](COMPONENTS/JSHELL_AND_JBASH.md). |
-| `jcatsprite.py` | Pixel-art skins and pure `Gato` animation/state model; JBar embeds it for the cat decoration. |
-| `jcat.py` | X11 shaped-window pet runner, surface-walking model, and cache-file event helper. Its current `main()` is a no-op; active JBar cat uses `jcatsprite.py` directly. |
-| `jdoodles.py` | Optional session process for butterflies, night fireflies, and a daily ghost; reuses `jcat.Tela` for shaped X11 windows. |
-| `jbirds.py` | Optional startup overlay with pixel-art birds and a curtain reveal coordinated with JDesk through a cache readiness marker. |
-| `jcursor.py` | Cursor preference and DECSCUSR protocol helper shared by JCode and JTerm; see [shared infrastructure](INTEGRATION/SHARED_INFRASTRUCTURE.md#jcursor-jcode-to-terminal-cursor-protocol). |
+| `jcore/jtile.py` | Tree tiling data structure and directional neighbor selection; imported by JWM. |
+| `jcore/jipc.py` | Authenticated loopback TCP messaging; JDesk server and app clients. |
+| `jcore/jtheme.py` | Shared theme definitions, terminal styles, theme persistence and validation. Many apps import optionally. |
+| `jcore/jstatus.py` | Shared terminal status formatting, language and Git branch lookup; JCode/JFiles. |
+| `jcore/jfcore.py` | File listing, paths, operations helpers, recents, Git marks/options; JFiles. |
+| `jcore/jrcore.py` | Desktop app discovery, ranking, caches, command parsing and safe arithmetic; JRun. |
+| `jcore/jicons.py` | Shared icon selection/mode; JFiles/JShell/JCode. |
+| `jcore/jlog.py` | Log path/rotation and repeated-message suppression helper. |
+| `jcore/jwall.py` | Optional wallpaper-derived chrome theme and cache; invoked by `jtheme` for wallpaper mode. See [shared infrastructure](INTEGRATION/SHARED_INFRASTRUCTURE.md#jtheme-and-jwall-role-based-theme-state). |
+| `jcore/jpopup.py` | JBar calendar and volume popup widgets. |
+| `jcore/jbash.py` | Persistent Bash process bridge used by `jcore/JShell.py`; see [JShell/jbash](COMPONENTS/JSHELL_AND_JBASH.md). |
+| `jcore/jcatsprite.py` | Pixel-art skins and pure `Gato` animation/state model; JBar embeds it for the cat decoration. |
+| `jcore/jcat.py` | X11 shaped-window pet runner, surface-walking model, and cache-file event helper. Its current `main()` is a no-op; active JBar cat uses `jcore/jcatsprite.py` directly. |
+| `jcore/jdoodles.py` | Optional session process for butterflies, night fireflies, and a daily ghost; reuses `jcat.Tela` for shaped X11 windows. |
+| `jcore/jbirds.py` | Optional startup overlay with pixel-art birds and a curtain reveal coordinated with JDesk through a cache readiness marker. |
+| `jcore/jcursor.py` | Cursor preference and DECSCUSR protocol helper shared by JCode and JTerm; see [shared infrastructure](INTEGRATION/SHARED_INFRASTRUCTURE.md#jcursor-jcode-to-terminal-cursor-protocol). |
 | `jterm_diag.py` | JTerm diagnostic utility, listed with the terminal troubleshooting path in [JTerm](COMPONENTS/JTERM.md). |
 
 ## Shell entry points and desktop integration
@@ -66,7 +66,7 @@ This is the reconciled repository inventory for the completed static study. “C
 | `tools/JWrite.py` | Curses terminal game. |
 | `tools/kmove.py` | X11 mouse accessibility/control utility using Python-Xlib record/xtest. |
 | `tools/CONVERTERPARAICO.py` | Image-to-icon conversion script using Pillow. |
-| `tools/JShell/` | Separate C/GTK terminal-like prototype with a constrained Python command interpreter; distinct from root `JShell.py`. See [K-Move and legacy GTK JShell](COMPONENTS/KMOVE_AND_LEGACY_JSHELL.md). |
+| `tools/JShell/` | Separate C/GTK terminal-like prototype with a constrained Python command interpreter; distinct from `jcore/JShell.py`. See [K-Move and legacy GTK JShell](COMPONENTS/KMOVE_AND_LEGACY_JSHELL.md). |
 
 The optional-tools manifest also mentions Google API, PyMuPDF, and python-pptx. These are not required by the core desktop according to the comments in `requirements-tools.txt`.
 

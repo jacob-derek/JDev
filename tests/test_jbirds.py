@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jbirds as j
+import jcore.jbirds as j
 
 
 class T(unittest.TestCase):

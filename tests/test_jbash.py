@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import jbash  # noqa: E402
+import jcore.jbash as jbash  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("bash"), "sem bash")

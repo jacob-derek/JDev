@@ -17,10 +17,10 @@ def misturar(a, b, t):
 
 def _tema():
     for base in (os.environ.get("JDEV_DIR"), str(Path.home() / "JDev")):
-        if base and Path(base, "jtheme.py").is_file() and base not in sys.path:
+        if base and Path(base, "jcore", "jtheme.py").is_file() and base not in sys.path:
             sys.path.append(base)
     try:
-        import jtheme
+        import jcore.jtheme as jtheme
         t = jtheme.T
         return dict(bg=t["bg"], fg=t["fg_bright"], blue=t["blue"], red=t["red"], dim=t["dim"], yellow=t["yellow"])
     except (ImportError, AttributeError, KeyError):

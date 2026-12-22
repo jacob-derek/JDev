@@ -29,6 +29,12 @@ try:
 except ImportError:
     Image = None
 
+try:  # codificador Sixel compartilhado (opcional)
+    sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from jcore import jsixel
+except ImportError:
+    jsixel = None
+
 AUDIO_EXT = {".mp3", ".flac", ".ogg", ".opus", ".wav", ".m4a", ".aac", ".wma"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 COVER_NAMES = ("cover", "folder", "front", "album", "artwork")
@@ -345,61 +351,33 @@ def build_cover(data, cols, truecolor):
     return lines
 
 
-def sixel_cover(data, cols):
-    """Codifica a capa como Sixel (pixel de verdade) do tamanho da area da capa.
-    Tamanho da celula via JPLAYER_CELL=9x18 (padrao 9x18)."""
+def _preparar_capa(img):
+    """Tira a borda preta e dá um leve realce antes do Sixel."""
     from PIL import ImageEnhance, ImageOps
-    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    gray = img.convert("L").point(lambda v: 255 if v > 12 else 0)
-    box = gray.getbbox()
+    img = img.convert("RGB")
+    box = img.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
     if box:
         img = img.crop(box)
-    w, h = img.size; lado = min(w, h)
-    img = img.crop(((w-lado)//2, (h-lado)//2, (w-lado)//2+lado, (h-lado)//2+lado))
-    img = ImageEnhance.Color(ImageOps.autocontrast(img, cutoff=1)).enhance(1.15)
-    cw, ch = 9, 18
-    try:
-        a, b = os.environ.get("JPLAYER_CELL", "9x18").lower().split("x")
+    return ImageEnhance.Color(ImageOps.autocontrast(img, cutoff=1)).enhance(1.15)
+
+
+def usar_sixel():
+    """Automático no JTerm; JPLAYER_SIXEL=0 desliga, =1 força."""
+    opcao = os.environ.get("JPLAYER_SIXEL")
+    if jsixel is None or Image is None or opcao == "0":
+        return False
+    return opcao == "1" or jsixel.suportado()
+
+
+def sixel_cover(data, cols):
+    """Capa em Sixel do tamanho em pixels da área (cols x cols/2 células), ou None."""
+    cw, ch = jsixel.celula()
+    try:    # ajuste manual, se o terminal não informar o tamanho da célula
+        a, b = os.environ["JPLAYER_CELL"].lower().split("x")
         cw, ch = max(4, int(a)), max(6, int(b))
-    except Exception:
+    except (KeyError, ValueError):
         pass
-    W, H = cols * cw, (cols // 2) * ch
-    img = img.resize((W, H), resample)
-    q = img.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
-    pal = q.getpalette()[:255 * 3]
-    px = q.load()
-    out = [f"{ESC}Pq", f'"1;1;{W};{H}']
-    usados = sorted(set(q.getdata()))
-    for i in usados:
-        r, g, b = pal[i*3:i*3+3]
-        out.append(f"#{i};2;{r*100//255};{g*100//255};{b*100//255}")
-    for band in range(0, H, 6):
-        altura = min(6, H - band)
-        for i in usados:
-            chars = []
-            for x in range(W):
-                mask = 0
-                for dy in range(altura):
-                    if px[x, band + dy] == i:
-                        mask |= 1 << dy
-                chars.append(chr(63 + mask))
-            linha = "".join(chars).rstrip("?")
-            if not linha:
-                continue
-            # RLE simples
-            rle, run, last = [], 1, linha[0]
-            for c in linha[1:]:
-                if c == last:
-                    run += 1
-                else:
-                    rle.append(f"!{run}{last}" if run > 3 else last * run)
-                    last, run = c, 1
-            rle.append(f"!{run}{last}" if run > 3 else last * run)
-            out.append(f"#{i}" + "".join(rle) + "$")
-        out.append("-")
-    out.append(f"{ESC}\\")
-    return "".join(out)
+    return jsixel.codificar(data, cols * cw, (cols // 2) * ch, "quadrado", _preparar_capa)
 
 
 def placeholder(cols, text):
@@ -713,11 +691,11 @@ class App:
     def part_cover(self, L):
         if not L["cover"]:
             return ""
-        if os.environ.get("JPLAYER_SIXEL") == "1" and self.cover_data and Image is not None:
-            try:
-                return f"{ESC}[3;2H" + sixel_cover(self.cover_data, L["cover"])
-            except Exception:
-                pass
+        if self.cover_data and usar_sixel():
+            seq = sixel_cover(self.cover_data, L["cover"])
+            if seq:     # limpa a área antes: a margem transparente não apaga a capa anterior
+                limpa = "".join(f"{ESC}[{3 + i};2H{ESC}[{L['cover']}X" for i in range(L["cover"] // 2))
+                return f"{limpa}{ESC}[3;2H{seq}"
         return "".join(f"{ESC}[{3 + i};2H{line}" for i, line in enumerate(self.cover_lines(L["cover"])))
 
     def part_info(self, L):
@@ -856,6 +834,14 @@ def main():
         folder = Path("/mnt/sd")
     else:
         folder = Path.cwd()
+    try:  # aparece no dock; sem barramento (ou sem jipc) toca como sempre
+        raiz_jdev = Path(__file__).resolve().parent.parent
+        if str(raiz_jdev) not in sys.path:
+            sys.path.insert(0, str(raiz_jdev))
+        import jcore.jipc as jipc
+        jipc.registrar("jplayer")
+    except Exception:
+        pass
     App(folder.resolve() if folder.is_dir() else folder, truecolor, yt_query).run()
 
 

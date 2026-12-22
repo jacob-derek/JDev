@@ -327,7 +327,10 @@ def rodar(rapido: bool = False, sem_borda: bool = False, pos: str | None = None,
             if timer and not avisado["ok"] and agora - inicio >= timer:
                 avisado["ok"] = True
                 try:
-                    import jhello
+                    raiz_jdev = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    if raiz_jdev not in sys.path:
+                        sys.path.insert(0, raiz_jdev)
+                    import jcore.jhello as jhello
                     jhello.notificar("Tempo! ⏳", "a areia acabou", 8000)
                 except Exception:       # o aviso é só um extra
                     pass

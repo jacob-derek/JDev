@@ -1,22 +1,11 @@
-"""Testes do JScreens (parte sem Tk): ler o xrandr, montar o comando, encaixar monitores."""
-import json
+"""Testes do JScreens (parte sem Tk): foto do estado, config, aplicar (jcrtc mockado), encaixar monitores."""
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import _paths  # noqa: F401
 import JScreens as J
-
-QUERY = """Screen 0: minimum 320 x 200, current 2500 x 1600, maximum 16384 x 16384
-HDMI-1 connected primary 1600x900+0+0 (normal left inverted right x axis y axis) 527mm x 296mm
-   1920x1080     60.00 +  50.00    59.94
-   1600x900      60.00*
-   1280x720      60.00    50.00
-VGA-1 connected 900x1600+1600+0 right (normal left inverted right x axis y axis) 310mm x 174mm
-   1280x1024     60.02 +
-   1600x900_60.00  59.95*
-DP-1 disconnected (normal left inverted right x axis y axis)
-"""
 
 CFG = {"versao": 1, "saidas": {
     "HDMI-1": {"ativa": True, "modo": "1600x900", "taxa": 60.0, "rotacao": "normal", "x": 0, "y": 0, "primaria": True},
@@ -24,35 +13,18 @@ CFG = {"versao": 1, "saidas": {
 }}
 
 
-def saidas():
-    return J.parse_query(QUERY)
+def _saidas():
+    """O mesmo estado que o xrandr descrevia antes: HDMI-1 principal, VGA-1 girado, DP-1 desconectado."""
+    return [
+        J.Saida("HDMI-1", conectada=True, ativa=True, primaria=True, x=0, y=0, w=1600, h=900,
+                modo="1600x900", taxa=60.0),
+        J.Saida("VGA-1", conectada=True, ativa=True, x=1600, y=0, w=900, h=1600, rotacao="right",
+                modo="1600x900", taxa=60.0),
+        J.Saida("DP-1"),
+    ]
 
 
-class TestParse(unittest.TestCase):
-    def test_saidas_e_estado(self):
-        s = {x.nome: x for x in saidas()}
-        self.assertEqual(set(s), {"HDMI-1", "VGA-1", "DP-1"})
-        self.assertTrue(s["HDMI-1"].conectada and s["HDMI-1"].primaria and s["HDMI-1"].ativa)
-        self.assertFalse(s["DP-1"].conectada)
-        self.assertEqual((s["HDMI-1"].x, s["HDMI-1"].y, s["HDMI-1"].w, s["HDMI-1"].h), (0, 0, 1600, 900))
-
-    def test_rotacao_e_geometria_do_vga(self):
-        v = {x.nome: x for x in saidas()}["VGA-1"]
-        self.assertEqual(v.rotacao, "right")
-        self.assertEqual((v.x, v.w, v.h), (1600, 900, 1600))
-
-    def test_modos_e_taxas(self):
-        h = {x.nome: x for x in saidas()}["HDMI-1"]
-        self.assertEqual(h.modo, "1600x900")
-        self.assertEqual(h.taxa, 60.0)
-        self.assertIn(50.0, h.modos["1920x1080"])
-        self.assertIn("1280x720", h.modos)
-
-    def test_modo_criado_vira_alias(self):
-        v = {x.nome: x for x in saidas()}["VGA-1"]
-        self.assertEqual(v.alias["1600x900"], "1600x900_60.00")
-        self.assertEqual(v.modo, "1600x900")
-
+class TestEstado(unittest.TestCase):
     def test_tamanho_efetivo(self):
         self.assertEqual(J.tamanho_efetivo("1600x900", "normal"), (1600, 900))
         self.assertEqual(J.tamanho_efetivo("1600x900", "left"), (900, 1600))
@@ -60,117 +32,65 @@ class TestParse(unittest.TestCase):
         self.assertEqual(J.tamanho_efetivo(None, "normal"), (0, 0))
 
     def test_foto_do_estado(self):
-        cfg = J.config_de_saidas(saidas())
+        cfg = J.config_de_saidas(_saidas())
+        self.assertEqual(cfg["versao"], J.VERSAO)
         self.assertEqual(set(cfg["saidas"]), {"HDMI-1", "VGA-1"})      # desconectada fica de fora
+        self.assertTrue(cfg["saidas"]["HDMI-1"]["primaria"])
         self.assertEqual(cfg["saidas"]["VGA-1"]["rotacao"], "right")
-
-
-class TestMontarArgs(unittest.TestCase):
-    def test_dois_monitores(self):
-        a = J.montar_args(CFG, saidas())
-        self.assertIn("--primary", a)
-        self.assertEqual(a.count("--primary"), 1)
-        i = a.index("VGA-1")
-        self.assertEqual(a[i + 1:i + 3], ["--mode", "1600x900_60.00"])    # usa o modo criado
-        self.assertIn("1600x0", a)
-        self.assertNotIn("DP-1", a)
-
-    def test_posicoes_vao_para_o_canto(self):
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["HDMI-1"].update(x=500, y=300)
-        cfg["saidas"]["VGA-1"].update(x=2100, y=300)
-        a = J.montar_args(cfg, saidas())
-        self.assertIn("0x0", a)
-        self.assertIn("1600x0", a)
-
-    def test_monitor_ausente_e_ignorado_e_o_outro_vai_para_zero(self):
-        so_vga = [s for s in saidas() if s.nome != "HDMI-1"]
-        a = J.montar_args(CFG, so_vga)
-        self.assertNotIn("HDMI-1", a)
-        self.assertIn("0x0", a)           # VGA sozinho nao fica em x=1600 (mouse escapava)
-        self.assertIn("--primary", a)     # sem principal ligado, o unico vira principal
-
-    def test_monitor_novo_vai_para_a_direita(self):
-        s = saidas() + [J.Saida("DP-1", conectada=True)]
-        s = [x for x in s if not (x.nome == "DP-1" and not x.conectada)]
-        a = J.montar_args(CFG, s)
-        i = a.index("DP-1")
-        self.assertEqual(a[i + 1], "--auto")
-        self.assertIn("--right-of", a)
-        self.assertEqual(a[a.index("--right-of") + 1], "VGA-1")         # o mais a direita
-
-    def test_desligado(self):
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["VGA-1"]["ativa"] = False
-        a = J.montar_args(cfg, saidas())
-        i = a.index("VGA-1")
-        self.assertEqual(a[i - 1:i + 2], ["--output", "VGA-1", "--off"])
-
-    def test_modo_inexistente_usa_auto(self):
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["HDMI-1"]["modo"] = "3840x2160"
-        a = J.montar_args(cfg, saidas())
-        i = a.index("HDMI-1")
-        self.assertEqual(a[i + 1], "--auto")
-
-    def test_taxa_so_quando_existe(self):
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["HDMI-1"]["taxa"] = 144.0
-        a = J.montar_args(cfg, saidas())
-        self.assertNotIn("144", a)
-
-    def test_rotacao_invalida_vira_normal(self):
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["HDMI-1"]["rotacao"] = "de-lado"
-        a = J.montar_args(cfg, saidas())
-        i = a.index("HDMI-1")
-        self.assertEqual(a[a.index("--rotate", i) + 1], "normal")
-
-    def test_nada_a_fazer(self):
-        self.assertEqual(J.montar_args({"saidas": {}}, [s for s in saidas() if not s.conectada]), [])
+        self.assertEqual(cfg["saidas"]["VGA-1"]["x"], 1600)
 
 
 class TestAplicar(unittest.TestCase):
-    def runner(self, falhar_xrandr=False):
-        chamadas = []
+    """aplicar_config e so a casca do JScreens: o motor e o jcrtc (mockado aqui; sem X e sem subprocess)."""
 
-        def r(cmd, timeout=15):
-            chamadas.append(cmd)
-            if cmd[:2] == ["xrandr", "--query"]:
-                return (0, QUERY)
-            if cmd[0] == "xrandr" and falhar_xrandr:
-                return (1, "erro")
-            return (0, "")
-        r.chamadas = chamadas
-        return r
+    @staticmethod
+    def _resultado(avisos=(), passos=()):
+        return J.jcrtc.Resultado(foto=None, plano=None, passos=list(passos), avisos=list(avisos))
 
-    def test_aplica_com_um_unico_comando(self):
-        r = self.runner()
-        self.assertEqual(J.aplicar_config(CFG, runner=r, log=lambda m: None), 0)
-        comandos = [c for c in r.chamadas if c[0] == "xrandr" and c[1] != "--query"]
-        self.assertEqual(len(comandos), 1)
-        self.assertIn("--output", comandos[0])
+    def test_aplica_pelo_jcrtc_e_devolve_0(self):
+        dpy, msgs = mock.MagicMock(), []
+        res = self._resultado(avisos=["VGA-1: modo 1600x900 criado"], passos=[("tela", 2500, 1600, 661, 423)])
+        with mock.patch.object(J.jcrtc, "aplicar", return_value=res) as ap:
+            self.assertEqual(J.aplicar_config(CFG, dpy=dpy, log=msgs.append), 0)
+        ap.assert_called_once_with(dpy, dpy.screen().root, CFG)
+        self.assertIn("VGA-1: modo 1600x900 criado", msgs)
+        self.assertTrue(any(m.startswith("ok: 1 passo(s)") and "tela 2500x1600" in m for m in msgs))
+        dpy.close.assert_not_called()             # dpy emprestado: quem abriu e quem fecha
 
-    def test_falha_do_xrandr_devolve_3(self):
-        self.assertEqual(J.aplicar_config(CFG, runner=self.runner(True), log=lambda m: None), 3)
+    def test_sem_passos_diz_que_ja_estava_assim(self):
+        msgs = []
+        with mock.patch.object(J.jcrtc, "aplicar", return_value=self._resultado()):
+            self.assertEqual(J.aplicar_config(CFG, dpy=mock.MagicMock(), log=msgs.append), 0)
+        self.assertIn("tela ja estava assim", msgs[-1])
 
-    def test_modo_ausente_cria_com_cvt(self):
-        chamadas = []
+    def test_config_recusada_devolve_2(self):
+        msgs = []
+        with mock.patch.object(J.jcrtc, "aplicar", side_effect=J.jcrtc.JCrtcRecusa("desligaria tudo")):
+            self.assertEqual(J.aplicar_config(CFG, dpy=mock.MagicMock(), log=msgs.append), 2)
+        self.assertTrue(msgs[0].startswith("recusado:"))
 
-        def r(cmd, timeout=15):
-            chamadas.append(cmd)
-            if cmd[:2] == ["xrandr", "--query"]:
-                return (0, QUERY)
-            if cmd[0] == "cvt":
-                return (0, '# 1366x768\nModeline "1366x768_60.00"  85.25  1366 1436 1579 1792  768 771 774 798 -hsync +vsync\n')
-            return (0, "")
-        cfg = json.loads(json.dumps(CFG))
-        cfg["saidas"]["HDMI-1"]["modo"] = "1366x768"
-        self.assertEqual(J.aplicar_config(cfg, runner=r, log=lambda m: None), 0)
-        self.assertTrue(any(c[:2] == ["xrandr", "--newmode"] for c in chamadas))
-        self.assertTrue(any(c[:2] == ["xrandr", "--addmode"] for c in chamadas))
-        final = chamadas[-1]
-        self.assertIn("1366x768_60.00", final)
+    def test_falha_do_motor_devolve_3(self):
+        msgs = []
+        with mock.patch.object(J.jcrtc, "aplicar", side_effect=J.jcrtc.JCrtcErro("driver recusou")):
+            self.assertEqual(J.aplicar_config(CFG, dpy=mock.MagicMock(), log=msgs.append), 3)
+        self.assertTrue(msgs[0].startswith("FALHOU:"))
+
+    def test_abre_e_fecha_o_proprio_display(self):
+        dpy = mock.MagicMock()
+        with mock.patch.object(J, "_abrir_x", return_value=(dpy, dpy.screen().root)), \
+                mock.patch.object(J.jcrtc, "aplicar", return_value=self._resultado()):
+            self.assertEqual(J.aplicar_config(CFG, log=lambda m: None), 0)
+        dpy.close.assert_called_once_with()
+
+    def test_sem_display_devolve_3(self):
+        with mock.patch.object(J, "_abrir_x", side_effect=J.jcrtc.JCrtcErro("nao consegui abrir o display X")):
+            self.assertEqual(J.aplicar_config(CFG, log=lambda m: None), 3)
+
+    def test_nenhum_subprocess_no_caminho_de_aplicar(self):
+        with mock.patch("subprocess.run", side_effect=AssertionError("subprocess")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("subprocess")), \
+                mock.patch.object(J.jcrtc, "aplicar", return_value=self._resultado()):
+            self.assertEqual(J.aplicar_config(CFG, dpy=mock.MagicMock(), log=lambda m: None), 0)
 
 
 class TestConfig(unittest.TestCase):

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import _paths  # noqa: F401
-import JShell
+import jcore.JShell as JShell
 
 ESPERADOS = ["jcava", "jclass", "jplayer", "jscreens", "jwrite", "jslides", "jgrab", "jbrowser", "jrelogio", "janalyzer"]
 
@@ -135,6 +135,19 @@ class TestExecucao(Base):
                 mock.patch.object(JShell.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertEqual(JShell._tentar_nativo("jcava"), 0)
         run.assert_called_once()
+
+    def test_alias_bash_nao_rouba_jcode_e_jfiles(self):
+        motor = mock.Mock()
+        motor.conhece.return_value = True  # alias ou função no bashrc
+        chamados = []
+        comandos = {
+            nome: (lambda args, nome=nome: chamados.append((nome, args)) or 0, True)
+            for nome in ("jcode", "jfiles")
+        }
+        with mock.patch.object(JShell, "MOTOR", motor), mock.patch.dict(JShell.COMANDOS, comandos):
+            self.assertEqual(JShell._tentar_nativo("jcode arquivo.py"), 0)
+            self.assertEqual(JShell._tentar_nativo("jfiles"), 0)
+        self.assertEqual(chamados, [("jcode", ["arquivo.py"]), ("jfiles", [])])
 
 
 class TestHelp(Base):

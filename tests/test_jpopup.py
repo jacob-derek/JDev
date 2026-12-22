@@ -7,7 +7,7 @@ import unittest
 from datetime import date
 from unittest import mock
 
-import jpopup as jp
+import jcore.jpopup as jp
 
 # Os testes do painel usam uma barra falsa (mock). Com o tkinter de verdade o Toplevel tenta subir a
 # árvore de widgets e entra em loop com o mock, então eles só rodam com um tkinter de mentira.

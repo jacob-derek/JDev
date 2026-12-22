@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import jipc  # noqa: E402
+import jcore.jipc as jipc  # noqa: E402
 
 
 class TestForaDoJDesk(unittest.TestCase):

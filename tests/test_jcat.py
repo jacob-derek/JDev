@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jcatsprite as jcat
+import jcore.jcatsprite as jcat
 
 LETRAS = {"cinza": set(".BDENZH"), "gatinha": set(".") | set(jcat.CORES_GATINHA)}
 TODOS = [(skin, f) for skin, quadros in jcat.SKINS.items() for par in quadros.values() for f in par]

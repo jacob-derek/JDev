@@ -2,7 +2,7 @@
 import unittest
 
 from tests import _paths  # noqa: F401
-from jtile import Arvore, vizinho
+from jcore.jtile import Arvore, vizinho
 
 AREA = (0, 0, 1000, 600)
 GAP = 10
@@ -191,7 +191,7 @@ if __name__ == "__main__":
 
 class TestRobustez(unittest.TestCase):
     def test_orientacao_invalida_cai_em_horizontal(self):
-        import jtile
+        from jcore import jtile
         a = jtile.Arvore()
         a.inserir(1)
         a.inserir(2, 1, "diagonal")
@@ -199,14 +199,14 @@ class TestRobustez(unittest.TestCase):
         self.assertEqual(set(a.layout(0, 0, 100, 50, 4)), {1, 2})
 
     def test_area_minuscula_nao_levanta(self):
-        import jtile
+        from jcore import jtile
         a = jtile.Arvore()
         for i in range(1, 8):
             a.inserir(i)
         self.assertEqual(len(a.layout(0, 0, 1, 1, 8)), 7)
 
     def test_remover_tudo_e_reinserir(self):
-        import jtile
+        from jcore import jtile
         a = jtile.Arvore()
         for i in (1, 2, 3):
             a.inserir(i)

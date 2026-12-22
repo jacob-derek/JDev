@@ -7,12 +7,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
 from tests import _paths  # noqa: F401  (ajusta o sys.path)
 
-import jtxau
+import jcore.jtxau as jtxau
 
 RAIZ = Path(__file__).resolve().parent.parent
 
@@ -108,17 +109,26 @@ class TestTema(Base):
     def _carregar_com_tema(self, conteudo):
         pasta = self.tmp / "app"
         pasta.mkdir()
-        shutil.copy(RAIZ / "jtxau.py", pasta / "jtxau.py")
-        (pasta / "jtheme.py").write_text(conteudo)
+        shutil.copy(RAIZ / "jcore" / "jtxau.py", pasta / "jtxau.py")
+        tema_falso = types.ModuleType("jcore.jtheme")
+        exec(conteudo, tema_falso.__dict__)
         spec = importlib.util.spec_from_file_location("jtxau_teste", pasta / "jtxau.py")
         mod = importlib.util.module_from_spec(spec)
         antes = list(sys.path)
-        sys.modules.pop("jtheme", None)
+        jcore = sys.modules["jcore"]
+        tema_original = sys.modules.get("jcore.jtheme")
+        atributo_original = jcore.jtheme
+        sys.modules["jcore.jtheme"] = tema_falso
+        jcore.jtheme = tema_falso
         try:
             spec.loader.exec_module(mod)
         finally:
             sys.path[:] = antes
-            sys.modules.pop("jtheme", None)
+            if tema_original is None:
+                sys.modules.pop("jcore.jtheme", None)
+            else:
+                sys.modules["jcore.jtheme"] = tema_original
+            jcore.jtheme = atributo_original
         return mod
 
     def test_cor_invalida_cai_na_do_tema_embutido(self):
@@ -200,7 +210,7 @@ class TestSaida(Base):
         e = {**os.environ, "XDG_CACHE_HOME": str(self.tmp), "HOME": str(self.tmp),
              "TERM": "xterm", **env}
         with com_prazo(20):
-            return subprocess.run([sys.executable, str(RAIZ / "jtxau.py"), *args],
+            return subprocess.run([sys.executable, str(RAIZ / "jcore" / "jtxau.py"), *args],
                                   env=e, capture_output=True, text=True, timeout=15).stdout
 
     def test_log_com_escape_nao_vaza_pro_tty(self):

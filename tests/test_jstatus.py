@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from tests import _paths  # noqa: F401
-import jstatus
+from jcore import jstatus
 
 
 def base(**kw):

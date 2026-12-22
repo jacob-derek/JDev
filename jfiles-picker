@@ -4,9 +4,11 @@
 #   (cada flag é 0 ou 1; CAMINHO = sugestão do app; o JFiles grava os escolhidos em ARQUIVO_DE_SAIDA)
 multiple="$1"; directory="$2"; save="$3"; path="$4"; out="$5"
 DIR=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 : > "$out"                                   # vazio = cancelado, se algo der errado
 
-set -- python3 "$DIR/JFiles.py" --pick --out "$out"
+set -- python3 "$DIR/jcore/JFiles.py" --pick --out "$out"
 [ "$multiple" = "1" ] && set -- "$@" --multiple
 [ "$directory" = "1" ] && set -- "$@" --dir
 if [ "$save" = "1" ]; then
@@ -21,4 +23,4 @@ if [ -n "$JPICKER_TERM" ]; then
     # shellcheck disable=SC2086
     exec $JPICKER_TERM "$@"
 fi
-exec python3 "$DIR/JTerm.py" "$@"
+exec python3 "$DIR/jcore/JTerm.py" "$@"

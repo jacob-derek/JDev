@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import jtheme  # noqa: E402
-import jwall  # noqa: E402
+import jcore.jtheme as jtheme  # noqa: E402
+import jcore.jwall as jwall  # noqa: E402
 from PIL import Image  # noqa: E402
 
 AQUI = str(Path(__file__).resolve().parent.parent)
@@ -86,7 +86,7 @@ class T(unittest.TestCase):
         imagem((12, 8, 8), (200, 30, 40), img)
         env = {**os.environ, "JTHEME": "wallpaper", "JWM_WALLPAPER": str(img), "XDG_CACHE_HOME": str(d)}
         r = subprocess.run([sys.executable, "-I", "-c",
-                            f"import sys; sys.path.insert(0, {AQUI!r}); import jtheme; "
+                            f"import sys; sys.path.insert(0, {AQUI!r}); import jcore.jtheme as jtheme; "
                             "print(jtheme.NOME, jtheme.FOCUS, jtheme.FLOAT, [x for x in jtheme.validar('wallpaper') if x[0]=='ERRO'])"],
                            capture_output=True, text=True, env=env)
         nome, foco, flut, erros = r.stdout.split(" ", 3)
@@ -97,7 +97,7 @@ class T(unittest.TestCase):
         env["JWM_WALLPAPER"] = ""
         env["XDG_CONFIG_HOME"] = str(d / "vazio")
         r = subprocess.run([sys.executable, "-I", "-c",
-                            f"import sys; sys.path.insert(0, {AQUI!r}); import jtheme; print(jtheme.NOME)"],
+                            f"import sys; sys.path.insert(0, {AQUI!r}); import jcore.jtheme as jtheme; print(jtheme.NOME)"],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.stdout.strip(), jtheme.PADRAO)
 

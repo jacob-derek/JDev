@@ -1,214 +1,145 @@
 # JDev
 
-Um ambiente gráfico **leve, bonito e feito à mão** para Linux/X11, em Python: gerenciador de janelas
-em mosaico, desktop com terminais, editor, shell e gerenciador de arquivos, tudo com uma paleta única.
+![JDev — banner da vitrine](docs/img/banner.png)
 
-Grátis, aberto e independente (licença MIT). Testado no **Void Linux**.
+Eu fiz o JDev porque uso o computador todos os dias e queria um ambiente que tivesse a minha cara. Gosto de montar as peças do meu jeito; quando uma pronta não combina comigo, prefiro construir a que falta. O JDev reúne meu gerenciador de janelas, desktop, terminal e ferramentas em Linux/X11.
 
-![JDev: JDesk e JBar no monitor principal](docs/img/desktop.png)
+É um projeto pessoal e experimental. Eu uso e testo principalmente no Void Linux com X11. Pode quebrar ou exigir ajustes em outras máquinas; não prometo compatibilidade universal.
 
-| Só o JWM (`--no-ui`) | Monitor em pé |
+![JDev em uso](docs/img/jdev-principal.png)
+
+| JWM sem interface do JDesk | Monitor vertical |
 |---|---|
-| ![JWM sem JDesk](docs/img/no-ui.png) | ![Monitor vertical](docs/img/vga.png) |
+| ![JWM sem JDesk](docs/img/no-ui.png) | ![JDev em monitor vertical](docs/img/vga.png) |
 
-## O que tem aqui
+![JDesk e JBar](docs/img/desktop.png)
 
-| Programa | Função |
+<p align="center">
+  <img src="docs/img/jcat.gif" alt="JCat escaminha" width="180">
+</p>
+
+## O que tem nele
+
+| Peça | O que faz |
 |---|---|
-| **JWM** | Gerenciador de janelas X11 com mosaico em árvore (estilo Sway), janelas flutuantes, 4 workspaces e multi-monitor |
-| **JDesk** | Desktop com painéis (JFiles, JShell, JCode, JClass) e a barra |
-| **JBar** | Barra em pílulas no rodapé: workspaces, relógio, volume, RAM, rede, CPU e o estado do JWM |
-| **JTerm** | Emulador de terminal em Tk (usado pelos painéis do JDesk e como terminal avulso) |
-| **JCode** | Editor de código no terminal, com realce de sintaxe |
-| **JShell** | Shell interativo com prompt em pílulas, realce e sugestões |
-| **JFiles** | Gerenciador de arquivos no terminal, com prévia |
-| **JRun** | Executor de comandos (`Super+D`) |
-| **jtheme** | Temas: Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Dawn (claro) e Ashes |
+| **JWM** | Gerencia janelas X11 em mosaico, flutuantes e quatro workspaces. |
+| **JDesk** | Organiza painéis de programas no desktop. |
+| **JBar** | Mostra workspaces, relógio, volume e estado do JWM; alguns indicadores dependem de bibliotecas opcionais. |
+| **JTerm** | Terminal gráfico próprio. A implementação atual usa `jcore/jgrid.py` para desenhar a grade de células em X11. |
+| **JCode** | Editor de código com realce de sintaxe. |
+| **JShell** | Shell interativo com realce, sugestões e comandos do JDev. |
+| **JFiles** | Gerenciador de arquivos com navegação e prévias quando há dependências disponíveis. |
+| **JRun** | Abre um campo para executar comandos. |
+| **jcore/** | Código compartilhado: mosaico, IPC, temas, ícones, grade e serviços usados pelas peças acima. |
+| **TPC** | Compositor experimental em C/X11, iniciado pela sessão quando disponível. |
 
-Bibliotecas internas: `jtile.py` (mosaico), `jipc.py` (mensagens entre os programas), `jicons.py` (ícones).
-Ferramentas opcionais ficam em `tools/` (JClass, JSlides, JPlayer...).
+Há também ferramentas opcionais em `tools/`, como JSlides e JPlayer. Elas têm dependências próprias e não são necessárias para iniciar o ambiente principal.
 
-## Instalação
+![JDev em movimento](docs/img/jdev-movimento.gif)
 
-### 1. Dependências do sistema (nomes do Void; em outras distros procure os equivalentes)
+## Como eu uso
+
+No meu dia a dia, inicio a sessão completa pelo TTY. Quando quero só o gerenciador de janelas, uso `--no-ui`; esse modo não inicia o JDesk nem a JBar. Cada pessoa pode escolher o fluxo que funciona melhor para si.
+
+```bash
+~/JDev/start-jwm
+~/JDev/start-jwm --no-ui
+```
+
+## Instalação e início
+
+Os nomes abaixo são os pacotes do Void que usei como referência. Em outra distribuição, os pacotes equivalentes podem ter outros nomes.
 
 ```bash
 sudo xbps-install -S xorg-minimal xinit python3 python3-tkinter python3-xlib xrandr git
-```
-
-Opcionais, mas recomendados:
-
-```bash
-sudo xbps-install -S picom xwallpaper xsetroot   # sombras e cantos arredondados, wallpaper, cursor
-```
-
-### 2. Baixar e instalar as dependências Python
-
-```bash
 git clone https://github.com/jacob-derek/JDev.git ~/JDev
 cd ~/JDev
-pip install --user -r requirements.txt
+python3 -m pip install --user -r requirements.txt
 ```
 
-Precisa de Python 3.10 ou mais novo. Se o seu sistema reclamar de `externally-managed-environment`,
-use um ambiente virtual com acesso aos pacotes do sistema:
-`python3 -m venv --system-site-packages ~/.venvs/jdev && . ~/.venvs/jdev/bin/activate`.
-
-Ferramentas opcionais (`tools/`): `pip install --user -r requirements-tools.txt`.
-O `pymupdf` é AGPL e é instalado por você; o JDev não o inclui.
-
-### 3. Iniciar
-
-De um TTY (fora do X):
+Inicie a partir de um TTY, fora de uma sessão X já aberta:
 
 ```bash
-~/JDev/start-jwm            # ambiente completo: JWM + JDesk + JBar
-~/JDev/start-jwm --no-ui    # só o gerenciador de janelas, sem JDesk e sem JBar
+~/JDev/start-jwm
 ```
 
-Para ter o comando `jwm`:
+Para iniciar somente o JWM:
 
 ```bash
-mkdir -p ~/.local/bin
-ln -s ~/JDev/start-jwm ~/.local/bin/jwm
+~/JDev/start-jwm --no-ui
 ```
 
-Para sair: `Super+Shift+Q`.
+O projeto usa Python 3.10 ou mais recente. `tkinter` vem do sistema. Picom e xwallpaper são opcionais; sem eles, alguns efeitos visuais e o wallpaper configurado não ficam disponíveis. As ferramentas opcionais têm dependências separadas em `requirements-tools.txt`.
 
-## Atalhos
+## Atalhos essenciais
 
-`Super` é a tecla do Windows. Os atalhos seguem o espírito do Sway.
-
-### JWM (janelas)
+`Super` costuma ser a tecla Windows.
 
 | Atalho | Ação |
 |---|---|
 | `Super+Enter` | Abrir terminal |
-| `Super+D` | Abrir o JRun (executar comando) |
-| `Super+E` | Abrir o gerenciador de arquivos |
-| `Super+Q` | Fechar a janela ativa |
-| `Super+Shift+Q` | Sair do JWM |
+| `Super+D` | Abrir JRun |
+| `Super+E` | Abrir JFiles |
 | `Super+H/J/K/L` ou setas | Mover o foco |
-| `Super+Shift+H/J/K/L` ou setas | Trocar a janela de lugar com a vizinha (flutuante: redimensiona) |
-| `Super+Ctrl+setas` | Redimensionar pela divisória |
-| `Super+R` | Modo resize: `H/L` largura, `J/K` altura, `Enter`/`Esc` sai |
-| `Super+B` / `Super+V` | A próxima janela divide lado a lado / empilhada |
-| `Super+T` | Alternar a divisão (horizontal ↔ vertical) |
-| `Super+F` | Tela cheia |
-| `Super+Espaço` | Alternar flutuante / mosaico |
-| `Super+Tab` | Próxima janela |
-| `Super+1..4` | Ir para o workspace |
-| `Super+Shift+1..4` | Mandar a janela para o workspace |
-| `Super+Shift+B` | Mostrar / esconder a barra |
-| `Super+setas` (flutuante) | Mover a janela |
-| `Super+arrastar` (botão 1) | Mover a janela (vira flutuante) |
-| `Super+arrastar` (botão 3) | Redimensionar a janela (vira flutuante) |
+| `Super+1..4` | Trocar de workspace |
+| `Super+Espaço` | Alternar janela flutuante e mosaico |
+| `Super+Shift+Q` | Encerrar o JWM |
 
-### JDesk (painéis)
+No JDesk, `Alt+H/J/K/L` ou as setas movem o foco entre painéis, e `Alt+1..4` troca o workspace do desktop.
 
-O JDesk usa `Alt` no lugar do `Super`:
+## Temas e configuração
 
-| Atalho | Ação |
-|---|---|
-| `Alt+H/J/K/L` ou setas | Mover o foco entre painéis |
-| `Alt+Shift+H/J/K/L` | Trocar o painel de lugar |
-| `Alt+1..4` | Workspace do JDesk (ou clique na barra) |
-| `Alt+F` ou `Alt+Z` | Tela cheia do painel |
-| `Alt+R` | Modo resize dos painéis |
-| `Alt+Shift+Q` / `Alt+Shift+R` | Matar / reiniciar o programa do painel |
-| `Alt+Shift+E` | Fechar o JDesk (pede confirmação) |
-| `Alt+=` / `Alt+-` / `Alt+M` | Volume + / − / mudo |
-
-Dentro de cada painel valem os atalhos do JTerm (`Ctrl+Shift+C/V`, `Shift+PgUp`, `Ctrl+roda` para o zoom).
-
-## Configuração
-
-### Temas
+O tema pode ser escolhido no ambiente com `JTHEME` ou salvo em `~/.config/jdev/theme`. O script abaixo lista as opções reconhecidas pelo código atual e mostra o tema ativo:
 
 ```bash
-python3 jtheme.py              # lista os temas (o ativo vem marcado)
-python3 jtheme.py show         # mostra as cores no terminal
-python3 jtheme.py set gruvbox  # grava a escolha em ~/.config/jdev/theme
+python3 jcore/jtheme.py
+python3 jcore/jtheme.py show
+python3 jcore/jtheme.py set void
 ```
 
-Vale na próxima sessão. Para testar só uma vez: `JTHEME=dawn python3 JShell.py`.
-O `jtheme.py` é opcional: sem ele ao lado, cada programa usa o Tokyo Night embutido.
+Para uma sessão pontual, por exemplo:
 
-### Wallpaper
+```bash
+JTHEME=void ~/JDev/start-jwm
+```
 
-Coloque as imagens em `~/.config/jdev/`:
-
-- `horizontal.png` (ou `.jpg`/`.jpeg`/`.webp`): monitores deitados
-- `vertical.png`: monitores em pé
-
-O `jwm-layout` escolhe pela orientação real de cada monitor e ajusta a imagem ao tamanho dele
-(precisa do `xwallpaper`; `feh` e `hsetroot` funcionam como plano B). `JWM_WALLPAPER=/caminho/img`
-usa a mesma imagem em todos. O JDesk cobre o monitor primário, então o wallpaper aparece nos demais.
-
-### Monitores
-
-O padrão assume HDMI à esquerda (primário) e VGA à direita, em pé. Ajuste sem editar arquivos:
+O arquivo `jwm-layout` aceita variáveis para ajustar o monitor VGA e o wallpaper. Por exemplo:
 
 ```bash
 JWM_VGA_MODE=1366x768 JWM_VGA_RATE=60 JWM_VGA_ROTATE=normal ~/JDev/start-jwm
 ```
 
-Com um só monitor, o `jwm-layout` simplesmente o usa.
+`JWM_WALLPAPER=/caminho/imagem.jpg` define uma imagem para os monitores. Os valores e recursos dependem do hardware e dos programas instalados.
 
-### Cursor
+## Como as peças se relacionam
 
-O "X" feio do Xorg some com um tema de cursor. Instale um (por exemplo Adwaita ou Bibata) e, no
-`jwm-session`, exporte `XCURSOR_THEME` e `XCURSOR_SIZE` e rode `xsetroot -cursor_name left_ptr`.
+`jcore/` guarda os módulos compartilhados e os programas principais. O JWM cuida das janelas X11 e usa o código de mosaico em `jcore/jtile.py`; os programas se comunicam por mecanismos internos como `jcore/jipc.py`.
 
-### Efeitos (picom)
+O JDesk monta os painéis e a JBar apresenta controles e estado do ambiente. O JTerm é um terminal independente; `jcore/jgrid.py` fornece sua superfície gráfica de células em X11. O TPC é um compositor separado, escrito em C em `tpc.c`, que a sessão tenta compilar e iniciar quando o ambiente permite. Ele é experimental e pode ser desativado ou substituído por configuração.
 
-Sombras, cantos arredondados e animações vêm do picom, que é opcional (animações pedem a v12 ou mais nova).
-Um ponto de partida para o `~/.config/picom/picom.conf`:
+## Estado atual
 
-```conf
-backend = "glx";
-vsync = true;
-unredir-if-possible = true;
-corner-radius = 10;
-shadow = true;
-shadow-radius = 14;
-shadow-opacity = 0.35;
-animations = (
-  { triggers = ["open", "show"];  preset = "appear";          duration = 0.18; scale = 0.92; },
-  { triggers = ["close", "hide"]; preset = "disappear";       duration = 0.14; scale = 0.92; },
-  { triggers = ["geometry"];      preset = "geometry-change"; duration = 0.18; }
-);
-```
+O JDev é desenvolvido para meu uso e muda conforme eu uso. O caminho principal é Linux/X11; não trato outras plataformas como suportadas. O modo `--no-ui` tem menos componentes em execução. Dependências opcionais podem retirar recursos, e configurações de monitores, fontes, compositor e pacotes variam de máquina para máquina.
 
-Sem blur de propósito: é o efeito mais caro e o JDev quer ser leve.
+Algumas partes foram feitas com ajuda de IA. A direção do projeto, as escolhas de interface, o gosto, os testes no meu ambiente e as decisões sobre o que entra continuam sendo meus.
 
-## Arquivos que o JDev usa
+## Desenvolvimento e testes
 
-| Caminho | Para quê |
-|---|---|
-| `~/.config/jdev/theme` | Tema escolhido |
-| `~/.config/jdev/horizontal.*`, `vertical.*` | Wallpapers |
-| `~/.cache/jwm.log` | Log do gerenciador de janelas |
-| `~/.cache/jwm-session.log` | Log da sessão, dos monitores e do wallpaper |
-| `~/.cache/jwm-state.json` | Estado do JWM para a JBar (modo, divisão, título, barra visível) |
-
-## Desenvolvimento
+Os testes do projeto podem ser executados com:
 
 ```bash
-python3 -m unittest discover -s tests -t . -v   # testes (só biblioteca padrão)
-scripts/xephyr-test.sh                          # JWM numa janela, sem arriscar a sessão
-scripts/xephyr-test.sh --no-ui                  # idem, só o gerenciador de janelas
+python3 -m unittest discover -s tests -t . -v
 ```
 
-O GitHub Actions roda os testes em cada push.
+Há também um script para abrir o JWM em uma sessão Xephyr:
 
-## Solução de problemas
+```bash
+scripts/xephyr-test.sh
+scripts/xephyr-test.sh --no-ui
+```
 
-- **Tela preta ao iniciar:** `Ctrl+Alt+F2` volta ao TTY. Veja `tail ~/.cache/jwm.log ~/.cache/jwm-session.log`.
-- **Wallpaper não aparece:** confira se o `xwallpaper` está instalado e o `~/.cache/jwm-session.log`.
-- **Sem barra:** `Super+Shift+B` alterna a barra; sem o JDesk (`--no-ui`) não há barra.
-- **Cores diferentes entre programas:** confira `python3 jtheme.py` e se `JTHEME` está definida no ambiente.
+Esse caminho depende de Xephyr e de um ambiente gráfico X11. Eu testo principalmente no meu Void Linux/X11.
 
 ## Licença
 
-[MIT](LICENSE).
+O JDev está sob a licença [MIT](LICENSE).

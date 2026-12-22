@@ -8,12 +8,15 @@ import unittest
 from tests import _paths
 
 RAIZ = _paths.RAIZ
-SCRIPTS = ("start-jwm", "jwm-session", "jwm-layout")
+SCRIPTS = ("start-jwm", "jwm-session", "jwm-layout", "jwm-wallpaper", "jfiles-picker",
+           "scripts/xephyr-test.sh")
 
 
 class TestCompila(unittest.TestCase):
-    def test_todo_python_da_raiz_compila(self):
-        arquivos = sorted(RAIZ.glob("*.py"))
+    def test_todo_python_do_projeto_compila(self):
+        ignorar = {".git", ".venv", "venv", "__pycache__", "fado"}
+        arquivos = sorted(p for p in RAIZ.rglob("*.py")
+                          if not ignorar.intersection(p.relative_to(RAIZ).parts))
         self.assertTrue(arquivos)
         with tempfile.TemporaryDirectory() as tmp:
             for i, arq in enumerate(arquivos):

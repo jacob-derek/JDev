@@ -93,10 +93,10 @@ DURACAO=$(( $(date +%s) - INICIO ))
 if [ -t 1 ]; then
     printf '\033[H\033[2J\033[3J'
 fi
-if [ -f "$HERE/jtxau.py" ]; then
+if [ -f "$HERE/jcore/jtxau.py" ]; then
     # `timeout` (se existir): a despedida nunca pode prender o tty.
     if command -v timeout >/dev/null 2>&1; then LIMITE="timeout 10"; else LIMITE=; fi
-    $LIMITE python3 "$HERE/jtxau.py" --duracao "$DURACAO" --codigo "$CODIGO" \
+    $LIMITE "$HERE/jdev-python" jtxau --duracao "$DURACAO" --codigo "$CODIGO" \
         --desde-jwm "$DESDE_JWM" --desde-sessao "$DESDE_SESSAO" \
         --desde-xorg "$DESDE_XORG" --ino-jwm "$INO_JWM" --ino-sessao "$INO_SESSAO" \
         --ino-xorg "$INO_XORG" --log-xorg "$LOG_XORG" || true
