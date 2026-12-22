@@ -1,0 +1,25 @@
+#!/bin/sh
+# Inicia um módulo do pacote jcore com a raiz do projeto disponível para importação.
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "$#" -lt 1 ]; then
+    echo "uso: jdev-python MODULO [argumentos...]" >&2
+    exit 2
+fi
+MODULO=$1
+shift
+case "$MODULO" in
+    ''|*[!A-Za-z0-9_]*)
+        echo "jdev-python: nome de módulo inválido: $MODULO" >&2
+        exit 2 ;;
+esac
+SCRIPT=$HERE/jcore/$MODULO.py
+if [ ! -f "$SCRIPT" ]; then
+    echo "jdev-python: módulo não encontrado: $SCRIPT" >&2
+    exit 2
+fi
+
+PYTHONPATH=$HERE${PYTHONPATH:+:$PYTHONPATH}
+export PYTHONPATH
+exec python3 "$SCRIPT" "$@"

@@ -857,7 +857,9 @@ def main():
     else:
         folder = Path.cwd()
     try:  # aparece no dock; sem barramento (ou sem jipc) toca como sempre
-        sys.path.append(str(Path(__file__).resolve().parent.parent))
+        raiz_jdev = Path(__file__).resolve().parent.parent
+        if str(raiz_jdev) not in sys.path:
+            sys.path.insert(0, str(raiz_jdev))
         import jcore.jipc as jipc
         jipc.registrar("jplayer")
     except Exception:

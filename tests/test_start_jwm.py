@@ -34,7 +34,7 @@ class TestStartJwm(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.app = self.tmp / "JDev"
         self.app.mkdir()
-        for nome in ("start-jwm", "jcore/jtxau.py", "jcore/jtheme.py"):
+        for nome in ("start-jwm", "jdev-python", "jcore/jtxau.py", "jcore/jtheme.py"):
             (self.app / nome).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(RAIZ / nome, self.app / nome)
         (self.app / "jwm-session").write_text("#!/bin/sh\n")

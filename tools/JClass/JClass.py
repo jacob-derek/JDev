@@ -36,8 +36,10 @@ from classroom_api import (
 from drive_download import baixar_arquivo, criar_servico_drive, nome_seguro
 from testar_classroom import BASE, CREDENTIALS_FILE, SCOPES, TOKEN_FILE, autenticar
 
-# jipc.py fica na raiz do JDev (pasta acima de JClass/); é opcional.
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+# jcore/ fica na raiz do JDev (dois níveis acima de JClass.py); é opcional.
+raiz_jdev = Path(__file__).resolve().parent.parent.parent
+if str(raiz_jdev) not in sys.path:
+    sys.path.insert(0, str(raiz_jdev))
 try:
     import jcore.jipc as jipc
 except ImportError:

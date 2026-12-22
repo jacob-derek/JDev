@@ -64,6 +64,23 @@ class TestImportsPacote(unittest.TestCase):
 
 
 class TestLaunchers(unittest.TestCase):
+    def test_lancador_jcore_funciona_sem_pythonpath_de_outro_diretorio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+            env.pop("PYTHONPATH", None)
+            r = subprocess.run([str(RAIZ / "jdev-python"), "JTerm", "--help"], cwd=tmp, env=env,
+                               capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("JTerminal", r.stdout)
+
+    def test_jdesk_importa_visualizador_pelo_pacote_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            codigo = "from jcore.JDesk import SlidesPane; assert SlidesPane is not None"
+            env = {**os.environ, "HOME": tmp, "PYTHONPATH": str(RAIZ), "PYTHONDONTWRITEBYTECODE": "1"}
+            r = subprocess.run([sys.executable, "-c", codigo], cwd=tmp, env=env,
+                               capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_jwm_session_executa_jcore_jwm_e_exporta_raiz(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "JDev"

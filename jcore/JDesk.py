@@ -49,7 +49,7 @@ from jcore.JTerm import ALT_MASK, DESK_BG, Pump, PtyPane, enable_dpi_awareness
 BASE_DIR = str(Path(__file__).resolve().parent.parent)
 
 try:
-    from JSlides import SlidesPane
+    from tools.JSlides import SlidesPane
 except ImportError:  # JSlides.py ausente: os arquivos caem no comportamento antigo
     SlidesPane = None
 
