@@ -21,6 +21,14 @@ from html import escape as esc
 from itertools import islice
 from pathlib import Path
 
+# Este arquivo também é iniciado diretamente (`python3 jcore/JShell.py`), por
+# exemplo ao abrir um shell no TTY. Nesse caso Python põe `jcore/` no sys.path,
+# mas não a raiz do projeto; imports `jcore.*` falham e comandos como `tema`
+# acham que jtheme está ausente.
+_RAIZ_JDEV = Path(__file__).resolve().parent.parent
+if str(_RAIZ_JDEV) not in sys.path:
+    sys.path.insert(0, str(_RAIZ_JDEV))
+
 try:  # canal de mensagens do JDesk (opcional)
     import jcore.jipc as jipc
 except ImportError:
