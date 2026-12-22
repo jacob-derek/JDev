@@ -43,7 +43,7 @@ class TestDados(unittest.TestCase):
     def test_todos_os_temas_tem_as_mesmas_chaves(self):
         esperado = set(jtheme.THEMES["tokyonight"])
         for nome, t in jtheme.THEMES.items():
-            self.assertEqual(set(t) - {"float"}, esperado, nome)
+            self.assertEqual(set(t) - {"float", "estilo"}, esperado, nome)
 
     def test_todas_as_cores_sao_hex_validos(self):
         for nome, t in jtheme.THEMES.items():

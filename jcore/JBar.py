@@ -37,10 +37,11 @@ IS_MAC = sys.platform == "darwin"
 
 # Paleta e medidas vêm do jtheme (uma única fonte para JWM, JBar, JTerm e JDesk)
 try:  # opcional: sem o jtheme.py ao lado vale o Tokyo Night embutido
-    from jcore.jtheme import (BAR_H, DARK, DESK_BG, DIM, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
-                        MODE, ON_ACCENT, PILL_BG, PILL_H, PILL_HOVER)
+    from jcore.jtheme import (BAR_H, DARK, DESK_BG, DIM, ESTILO, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
+                        MODE, ON_ACCENT, PAPEL, PILL_BG, PILL_H, PILL_HOVER)
 except ImportError:
     BAR_H, PILL_H, GAP = 44, 34, 8
+    ESTILO, PAPEL = "pilula", False
     DESK_BG, PILL_BG, PILL_HOVER, LINE = "#13141c", "#1f2335", "#2a2f45", "#292e42"
     FG, DIM, DARK, ON_ACCENT = "#a9b1d6", "#565f89", "#16161e", "#fbe9ef"
     FOCUS, MODE = "#b04a67", "#9ece6a"
@@ -67,12 +68,12 @@ BAR_BG = DESK_BG   # o "vazio" entre as pílulas tem a cor do fundo do JDesk: pa
 HOVER = PILL_HOVER
 
 _CORES_TEMA = ("DESK_BG", "PILL_BG", "PILL_HOVER", "LINE", "FG", "DIM", "DARK", "ON_ACCENT", "FOCUS", "MODE",
-               "GREEN", "BLUE", "CYAN", "RED", "YELLOW")
+               "GREEN", "BLUE", "CYAN", "RED", "YELLOW", "ESTILO", "PAPEL")
 
 
 def recarregar_paleta() -> bool:
     """Relê o jtheme e atualiza as cores deste módulo e do jpopup (painel central). Devolve True se
-    alguma cor mudou. Só cores: medidas (BAR_H, GAP, fonte) não dependem do tema."""
+    alguma cor mudou. A forma (papel/pílula) acompanha; medidas de sessão (BAR_H, GAP) valem no próximo início."""
     global BAR_BG, HOVER
     try:
         import importlib
@@ -926,6 +927,11 @@ class StatusBar(tk.Canvas):
         return sum(bold.measure(t) if b else regular.measure(t) for t, _c, b in segs)
 
     def _capsula(self, x1, x2, y1, y2, cor):
+        if PAPEL:
+            # Acme lavado: nada de cápsula. Retângulo seco de tag, borda fina e papel por baixo.
+            self.create_rectangle(x1, y1, x2, y2, fill=cor, outline=LINE, width=1)
+            self._formas.append((x1, y1, x2, y2))
+            return
         r = (y2 - y1) / 2
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]

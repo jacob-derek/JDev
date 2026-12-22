@@ -17,9 +17,13 @@ try:  # cores do tema (jtheme.py); sem ele ao lado vale o Tokyo Night embutido
     _t = jtheme.T
     BG, PANEL, FG, BLUE = _t["bg"], _t["bg_hover"], _t["fg_bright"], _t["blue"]
     DIM, SELECT, MUTED = _t["dim"], _t["select"], _t["fg"]
+    PAPEL = bool(getattr(jtheme, "PAPEL", False))
+    TAG, LINE, RED = _t["bg_alt"], _t["line"], _t["red"]
 except (ImportError, AttributeError, KeyError):
     BG, PANEL, FG, BLUE = "#1a1b26", "#24283b", "#c0caf5", "#7aa2f7"
     DIM, SELECT, MUTED = "#565f89", "#36415f", "#a9b1d6"
+    PAPEL = False
+    TAG, LINE, RED = PANEL, DIM, "#f7768e"
 
 
 def monitor_sob_ponteiro(root):
@@ -106,7 +110,8 @@ def _main_ui():
     root = tk.Tk()
     fam = _fonte(root)
     root.title("JRun")
-    root.configure(bg=BG)
+    root.configure(bg=BG, highlightthickness=2 if PAPEL else 0,
+                   highlightbackground=RED if PAPEL else BG, highlightcolor=RED if PAPEL else BG)
     root.resizable(False, False)
     root.attributes("-topmost", True)
 
@@ -119,62 +124,74 @@ def _main_ui():
     y = my + max(0, (mh - height) // 2)
     root.geometry(f"{width}x{height}+{x}+{y}")
 
-    header = tk.Frame(root, bg=BG)
-    header.pack(fill="x", padx=20, pady=(18, 12))
+    header = tk.Frame(root, bg=TAG if PAPEL else BG)
+    header.pack(fill="x", padx=0 if PAPEL else 20, pady=(0, 0) if PAPEL else (18, 12))
 
     tk.Label(
-        header, text="JRun", bg=BG, fg=BLUE,
-        font=(fam, 17, "bold")
-    ).pack(side="left")
+        header, text="□ JRun Del Snarf Undo | Look |" if PAPEL else "JRun",
+        bg=TAG if PAPEL else BG, fg=FG if PAPEL else BLUE,
+        font=(fam, 11 if PAPEL else 17, "normal" if PAPEL else "bold")
+    ).pack(side="left", padx=10 if PAPEL else 0, pady=6 if PAPEL else 0)
 
-    tk.Label(
-        header, text="  Aplicativos", bg=BG, fg=MUTED,
-        font=(fam, 10)
-    ).pack(side="left", pady=(5, 0))
+    if not PAPEL:
+        tk.Label(
+            header, text="  Aplicativos", bg=BG, fg=MUTED,
+            font=(fam, 10)
+        ).pack(side="left", pady=(5, 0))
 
+    if PAPEL:
+        linha_busca = tk.Frame(root, bg=BG)
+        linha_busca.pack(fill="x", padx=12, pady=(10, 6))
+        tk.Label(linha_busca, text="% ", bg=BG, fg=RED, font=(fam, 13)).pack(side="left")
+    else:
+        linha_busca = root
     search = tk.Entry(
-        root, bg=PANEL, fg=FG, insertbackground=FG,
-        relief="flat", font=(fam, 12),
-        highlightthickness=1, highlightbackground=DIM,
+        linha_busca, bg=BG if PAPEL else PANEL, fg=FG, insertbackground=FG,
+        relief="flat", font=(fam, 13 if PAPEL else 12),
+        highlightthickness=0 if PAPEL else 1, highlightbackground=DIM,
         highlightcolor=BLUE
     )
-    search.pack(fill="x", padx=20, pady=(0, 12), ipady=9)
+    if PAPEL:
+        search.pack(side="left", fill="x", expand=True, ipady=2)
+    else:
+        search.pack(fill="x", padx=20, pady=(0, 12), ipady=9)
 
     list_frame = tk.Frame(
-        root, bg=PANEL, highlightthickness=1,
+        root, bg=BG if PAPEL else PANEL, highlightthickness=0 if PAPEL else 1,
         highlightbackground=DIM
     )
-    list_frame.pack(fill="both", expand=True, padx=20, pady=(0, 10))
+    list_frame.pack(fill="both", expand=True, padx=12 if PAPEL else 20, pady=(0, 6 if PAPEL else 10))
 
     scrollbar = tk.Scrollbar(
-        list_frame, relief="flat", troughcolor=PANEL,
-        bg=DIM, activebackground=BLUE, bd=0
+        list_frame, relief="flat", troughcolor=BG if PAPEL else PANEL,
+        bg=LINE if PAPEL else DIM, activebackground=RED if PAPEL else BLUE, bd=0,
+        width=10 if PAPEL else 14
     )
     scrollbar.pack(side="right", fill="y")
 
     app_list = tk.Listbox(
-        list_frame, bg=PANEL, fg=FG,
-        selectbackground=SELECT, selectforeground="#ffffff",
+        list_frame, bg=BG if PAPEL else PANEL, fg=FG,
+        selectbackground=SELECT, selectforeground=FG if PAPEL else "#ffffff",
         activestyle="none", relief="flat", borderwidth=0,
         highlightthickness=0, font=(fam, 11),
         yscrollcommand=scrollbar.set, exportselection=False
     )
-    app_list.pack(side="left", fill="both", expand=True, padx=5, pady=5)
+    app_list.pack(side="left", fill="both", expand=True, padx=0 if PAPEL else 5, pady=0 if PAPEL else 5)
     scrollbar.configure(command=app_list.yview)
 
-    footer = tk.Frame(root, bg=BG)
-    footer.pack(fill="x", padx=20, pady=(0, 15))
+    footer = tk.Frame(root, bg=TAG if PAPEL else BG)
+    footer.pack(fill="x", padx=0 if PAPEL else 20, pady=(0, 0) if PAPEL else (0, 15), ipady=5 if PAPEL else 0)
 
     status = tk.Label(
-        footer, text="Carregando…", bg=BG, fg=DIM,
+        footer, text="Carregando…", bg=TAG if PAPEL else BG, fg=DIM,
         font=(fam, 9), anchor="w"
     )
-    status.pack(side="left", fill="x", expand=True)
+    status.pack(side="left", fill="x", expand=True, padx=10 if PAPEL else 0)
 
     tk.Label(
         footer, text="Enter abrir · ↑↓ escolher · !cmd shell · =conta · Esc sair",
-        bg=BG, fg=MUTED, font=(fam, 8)
-    ).pack(side="right")
+        bg=TAG if PAPEL else BG, fg=MUTED, font=(fam, 8)
+    ).pack(side="right", padx=10 if PAPEL else 0)
 
     uso = jrcore.uso_ler()
     all_apps = jrcore.cache_ler()          # abre na hora com o cache; a leitura de verdade roda em segundo plano

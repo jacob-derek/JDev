@@ -145,18 +145,20 @@ THEMES: dict[str, dict] = {
         border_idle="#ead8d7", header_idle="#715e73", header_focus="#fff8f5",
         ansi_black="#514352", ansi_brightblack="#89758a", ansi_white="#715e73", ansi_brightwhite="#403343",
     ),
-    # Meme Plan 9 / acme: papel bege, tinta vermelha escura, tudo monocromatico.
+    # Plan 9 / acme lavado: papel amarelo pálido, tag azul pálida, tinta preta e quase nada.
+    # Vermelho só para executar/foco; verde só para referência. A forma também muda (estilo papel):
+    # sem pílula, sem sombra, sem canto arredondado, gap mínimo e barra como linha de tag.
     "acme": dict(
-        label="Acme (meme)", light=True,
-        bg_deep="#e8dcc0", bg="#f3e9d2", bg_alt="#fbf3df", bg_hover="#ead9b8",
-        line="#c9a98a", line2="#a97c5f", select="#e3c39a",
-        fg="#5c1a14", fg_bright="#3d0f0b", fg_soft="#7a332a", dim="#9a6a5a", comment="#a07868", ln="#c4a58e",
-        secondary="#8a4a3a",
-        on_bright="#fbf3df", on_accent="#fbf3df", focus="#8b1e1e", border="#8b1e1e",
-        red="#a4161a", green="#5f6f3a", yellow="#9a6b14", orange="#b34a1e",
-        blue="#5a4a6a", cyan="#4a6a66", cyan2="#5f7f78", purple="#7a2e4a",
-        border_idle="#c9a98a", header_idle="#8a4a3a", header_focus="#fbf3df",
-        ansi_black="#3d0f0b", ansi_brightblack="#9a6a5a", ansi_white="#e8dcc0", ansi_brightwhite="#fbf3df",
+        label="Acme (papel)", light=True, estilo="papel",
+        bg_deep="#f4f1dc", bg="#ffffea", bg_alt="#eaffff", bg_hover="#eeee9e",
+        line="#d8d8b8", line2="#99994c", select="#eeee9e",
+        fg="#222222", fg_bright="#000000", fg_soft="#444444", dim="#77775f", comment="#88886f", ln="#aaa98a",
+        secondary="#66664f",
+        on_bright="#ffffea", on_accent="#ffffea", focus="#aa0000", border="#b8b894",
+        red="#aa0000", green="#006600", yellow="#99994c", orange="#aa4400",
+        blue="#444488", cyan="#006666", cyan2="#337777", purple="#660066",
+        border_idle="#d8d8b8", header_idle="#66664f", header_focus="#000000",
+        ansi_black="#000000", ansi_brightblack="#77775f", ansi_white="#e8e8d0", ansi_brightwhite="#000000",
     ),
 }
 
@@ -293,14 +295,18 @@ COLOR_NAMES = {
     "brightmagenta": T["purple"], "brightcyan": T["cyan2"], "brightwhite": T["ansi_brightwhite"],
 }
 
+# forma do tema: "pilula" é o JDev moderno; "papel" é o acme lavado, seco e retangular.
+ESTILO = T.get("estilo", "pilula")
+PAPEL = ESTILO == "papel"
+
 # medidas (px)
-GAP = 8                      # espaço entre janelas e entre pílulas
+GAP = 2 if PAPEL else 8      # no papel as janelas quase encostam, como colunas do acme
 try:
     BAR_FONT = max(8, int(os.environ.get("JBAR_FONT", "12")))   # fonte da JBar (pt); JBAR_FONT=14 aumenta tudo
 except ValueError:
     BAR_FONT = 12
-PILL_H = round(BAR_FONT * 2.8)    # altura de cada pilula
-BAR_H = PILL_H + 10               # altura da faixa da barra (o JWM reserva exatamente isso embaixo)
+PILL_H = round(BAR_FONT * (1.9 if PAPEL else 2.8))    # no papel vira linha de tag, não pílula alta
+BAR_H = PILL_H + (2 if PAPEL else 10)                 # altura da faixa da barra (o JWM reserva exatamente isso embaixo)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -308,6 +314,38 @@ BAR_H = PILL_H + 10               # altura da faixa da barra (o JWM reserva exat
 # ══════════════════════════════════════════════════════════════════════════════
 def estilo_jcode() -> dict:
     t = T
+    if PAPEL:
+        # No acme o código é tinta sobre papel: sem arco-íris, só comentário apagado e seleção amarela.
+        return {
+            "": f"{t['fg_bright']} bg:{t['bg']}",
+            "background": f"bg:{t['bg']}",
+            "header": f"{t['fg_bright']} bg:{t['bg_alt']}",
+            "status": f"{t['fg_bright']} bg:{t['bg_alt']}",
+            "status.error": f"{t['red']} bg:{t['bg_alt']}",
+            "line-number": t["ln"],
+            "line-number.current": f"{t['red']}",
+            "line-number.separator": t["line"],
+            "indent-guide": t["line"],
+            "pygments.keyword": t["fg_bright"],
+            "pygments.string": t["fg_bright"],
+            "pygments.comment": f"{t['comment']} italic",
+            "pygments.number": t["fg_bright"],
+            "pygments.name": t["fg_bright"],
+            "pygments.name.function": t["fg_bright"],
+            "pygments.name.namespace": t["fg_bright"],
+            "pygments.operator": t["fg_bright"],
+            "pygments.decorator": t["fg_bright"],
+            "pygments.name.decorator": t["fg_bright"],
+            "outline": f"bg:{t['bg']}",
+            "outline.header": f"{t['fg_bright']}",
+            "outline.selected": f"{t['fg_bright']} bg:{t['select']}",
+            "outline.item": t["fg_bright"],
+            "outline.empty": t["comment"],
+            "completion-menu": f"bg:{t['bg_alt']} {t['fg_bright']}",
+            "completion-menu.completion": f"bg:{t['bg_alt']} {t['fg_bright']}",
+            "completion-menu.completion.current": f"bg:{t['select']} {t['fg_bright']}",
+            "completion-menu.meta.completion": f"bg:{t['bg_alt']} {t['comment']}",
+        }
     return {
         "": f"{t['fg_bright']} bg:{t['bg']}",
         "background": f"bg:{t['bg']}",
@@ -348,6 +386,26 @@ def estilo_jcode_idle() -> dict:
 
 def estilo_jfiles() -> dict:
     t = T
+    if PAPEL:
+        return {
+            "": f"{t['fg_bright']} bg:{t['bg']}",
+            "header": f"bg:{t['bg_alt']} fg:{t['fg_bright']}",
+            "path": f"bg:{t['bg_alt']} fg:{t['fg_bright']}",
+            "border": f"fg:{t['line2']} bg:{t['bg']}",
+            "selected": f"bg:{t['select']} fg:{t['fg_bright']}",
+            "item": f"fg:{t['fg_bright']} bg:{t['bg']}",
+            "preview": f"fg:{t['fg_bright']} bg:{t['bg']}",
+            "empty": f"fg:{t['comment']} bg:{t['bg']} italic",
+            "footer": f"bg:{t['bg_alt']} fg:{t['fg_bright']}",
+            "status": f"bg:{t['bg_alt']} fg:{t['green']}",
+            "prompt": f"bg:{t['red']} fg:{t['on_bright']}",
+            "outline": f"bg:{t['bg']}",
+            "outline.header": f"fg:{t['fg_bright']} bg:{t['bg']}",
+            "outline.help": f"fg:{t['comment']} bg:{t['bg']}",
+            "outline.selected": f"bg:{t['select']} fg:{t['fg_bright']}",
+            "outline.item": f"fg:{t['fg_bright']} bg:{t['bg']}",
+            "line-number.separator": f"fg:{t['line']} bg:{t['bg']}",
+        }
     return {
         "": f"{t['fg_bright']} bg:{t['bg']}",
         "header": f"bg:{t['blue']} fg:{t['on_bright']} bold",
@@ -371,6 +429,54 @@ def estilo_jfiles() -> dict:
 
 def estilo_jshell() -> dict:
     t = T
+    if PAPEL:
+        # JShell no papel: prompt vermelho de execução, resto tinta; ls sem festa de cores.
+        return {
+            "prompt": f"{t['red']}",
+            "error": f"{t['red']}",
+            "success": f"{t['green']}",
+            "info": t["fg_bright"],
+            "secondary": t["secondary"],
+            "command": f"{t['fg_bright']}",
+            "arg": t["fg_bright"],
+            "auto-suggestion": t["dim"],
+            "pill.cwd": f"bg:{t['bg_alt']} {t['fg_bright']}",
+            "pill.git": f"bg:{t['bg_alt']} {t['fg_bright']}",
+            "pill.gitdirty": f"bg:{t['select']} {t['fg_bright']}",
+            "pill.err": f"bg:{t['red']} {t['on_bright']}",
+            "pill.root": f"bg:{t['red']} {t['on_bright']}",
+            "combo.full": f"bg:{t['green']} {t['on_bright']}",
+            "combo.mid": f"bg:{t['select']} {t['fg_bright']}",
+            "combo.low": f"bg:{t['red']} {t['on_bright']}",
+            "hp.full": t["green"],
+            "hp.mid": t["yellow"],
+            "hp.low": t["red"],
+            "hp.empty": t["line"],
+            "rprompt": t["dim"],
+            "continuation": t["dim"],
+            "cmd.ok": f"{t['fg_bright']}",
+            "cmd.bad": t["red"],
+            "kw": f"{t['fg_bright']}",
+            "str": t["fg_bright"],
+            "var": t["fg_bright"],
+            "op": t["fg_bright"],
+            "flag": t["fg_bright"],
+            "path": "underline",
+            "comment": f"{t['dim']} italic",
+            "dir": f"{t['green']} underline",
+            "ls.dir": f"{t['green']} underline",
+            "ls.exec": f"{t['red']} underline",
+            "ls.link": f"{t['fg_bright']} italic",
+            "ls.broken": f"{t['red']}",
+            "ls.archive": t["fg_bright"],
+            "ls.image": t["fg_bright"],
+            "ls.media": t["fg_bright"],
+            "ls.code": t["fg_bright"],
+            "ls.doc": t["fg_bright"],
+            "ls.config": t["fg_soft"],
+            "ls.hidden": t["dim"],
+            "ls.file": t["fg"],
+        }
     return {
         "prompt": f"{t['cyan']} bold",
         "error": f"{t['red']} bold",
@@ -481,11 +587,11 @@ def validar(nome: str | None = None) -> list[tuple[str, str, str]]:
             continue
         for k in sorted(set(ref) - set(t)):
             saida.append(("ERRO", n, f"falta a chave '{k}'"))
-        for k in sorted(set(t) - set(ref) - {"float"}):
+        for k in sorted(set(t) - set(ref) - {"float", "estilo"}):
             saida.append(("ERRO", n, f"chave desconhecida '{k}' (erro de digitacao?)"))
         invalido = False
         for k, v in t.items():
-            if k in ("label", "light") or k not in ref:
+            if k in ("label", "light", "estilo") or k not in ref:
                 continue
             if not isinstance(v, str) or not _HEX.match(v):
                 invalido = True
