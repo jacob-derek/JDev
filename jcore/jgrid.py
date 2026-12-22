@@ -113,6 +113,7 @@ class Pintor:
         self._cel = {}            # y -> células já desenhadas (para o diff)
         self._caminhos, self._abertas = {}, {}
         self._fontes_fb, self._escolhas, self._glifos = [], {}, {}
+        self.ladrilhos = {}       # caractere (plano 16) -> pedaço RGBA de imagem (Sixel)
         self.mudar_fonte(fonte_pt)
         self.ajustar(colunas * self.cw + 2 * pad, linhas * self.ch + 2 * pad)
 
@@ -237,6 +238,15 @@ class Pintor:
         else:
             self.fb.paste(g[1], (x, top), g[2])
 
+    def _cola_ladrilho(self, c, x, top, y, col):
+        img = self.ladrilhos[c]
+        if img.size != (self.cw, self.ch):      # zoom depois de desenhada: acompanha a célula
+            img = img.resize((self.cw, self.ch), Image.LANCZOS)
+        self.fb.paste(img, (x, top), img)
+        sel = self.selecao.get(y)
+        if sel and sel[0] <= col <= sel[1]:
+            self.fb.paste(self.sel_bg, (x, top, x + self.cw, top + self.ch), Image.new("L", img.size, 110))
+
     # ── área ──
     def ajustar(self, w, h):
         """Nova área em pixels -> (linhas, colunas) que cabem."""
@@ -342,7 +352,9 @@ class Pintor:
                 d.rectangle([px, top, px + w - 1, top + ch - 1], fill=bg)
             for i in range(x, j + 1):
                 c = new[i][1]
-                if c and c != " ":
+                if c >= "\U00100000" and c[0] in self.ladrilhos:
+                    self._cola_ladrilho(c[0], self.pad + i * cw, top, y, i)
+                elif c and c != " ":
                     larg = 2 if i + 1 < n and new[i + 1][1] == "" else 1
                     self._cola(c, fg, neg, ita, larg, self.pad + i * cw, top)
             if sub:

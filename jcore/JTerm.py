@@ -12,8 +12,8 @@ Dependências:
     (prompt_toolkit é dependência do JShell, não deste arquivo)
 
 Versão jgrid (v1): uma janela por terminal, só Linux/X11. O JDesk com vários
-painéis e o Sixel ficam de fora por enquanto (o jgrid tem uma janela por Grade
-e não desenha imagem sobre o texto).
+painéis ficam de fora por enquanto (o jgrid tem uma janela por Grade).
+Sixel é suportado; os programas veem JTERM_SIXEL=1 e JTERM_CELL=LxA.
 
 Uso:
     python jcore/JTerm.py                  -> abre o JShell.py (mesma pasta)
@@ -36,6 +36,7 @@ Seleção com o mouse (guardada em linhas absolutas do histórico, então sobrev
 Códigos de saída: 0 ok, 2 flag desconhecida, 3 sem display (ou python-xlib ausente).
 """
 import codecs
+import hashlib
 import os
 import queue
 import re
@@ -44,7 +45,9 @@ import sys
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
 
+from jcore import jsixel
 from jcore.jgrid import Grade, JGridErro
 
 import pyte
@@ -135,72 +138,15 @@ BLINK_MS = 530
 
 # ── Backends de PTY ──────────────────────────────────────────────────────────
 
-# ── Sixel: decodifica DCS ... ST e desenha a imagem sobre o texto ──
-SIXEL_RE = re.compile(r"\x1bP[^\x1b]*?q(.*?)\x1b\\", re.S)
+# ── Sixel ──
+# Cada célula coberta por uma imagem recebe um caractere privado (plano 16) que aponta para o
+# pedaço dela. Assim rolagem, limpeza, sobrescrita, resize, histórico e tela alternativa valem
+# para a imagem pelo mesmo caminho do texto: não há overlay para sobrar como fantasma.
+DCS_FIM_RE = re.compile(r"[\x1b\x18\x1a]")
+LADRILHO_INI, LADRILHO_FIM = 0x100000, 0x10FFFD
+MAX_IMAGENS = 40
+LADRILHO_RE = re.compile("[\U00100000-\U0010fffd]")
 
-def decode_sixel(body):
-    """Retorna PIL Image RGB ou None. Suporta paleta #i;2;r;g;b, RLE !n,
-    $ (volta pra esquerda) e - (proxima faixa de 6px)."""
-    try:
-        from PIL import Image as PILImage
-    except ImportError:
-        return None
-    paleta, pixels, max_x, max_y = {}, {}, 0, 0
-    x = y = 0
-    cor = 0
-    i, n = 0, len(body)
-    while i < n:
-        c = body[i]
-        if c == "#":
-            m = re.match(r"#(\d+)(?:;(\d+);(\d+);(\d+);(\d+))?", body[i:])
-            if not m:
-                break
-            idx = int(m.group(1))
-            if m.group(2) is not None:
-                r, g, b = (int(m.group(k)) * 255 // 100 for k in (3, 4, 5))
-                paleta[idx] = (r, g, b)
-            else:
-                cor = idx
-            i += m.end()
-        elif c == "!":
-            m = re.match(r"!(\d+)(.)", body[i:], re.S)
-            if not m:
-                break
-            rep, ch = int(m.group(1)), m.group(2)
-            for _ in range(rep):
-                mask = ord(ch) - 63
-                for dy in range(6):
-                    if mask >> dy & 1:
-                        pixels[(x, y + dy)] = cor
-                        max_x, max_y = max(max_x, x), max(max_y, y + dy)
-                x += 1
-            i += m.end()
-        elif c == "$":
-            x = 0
-            i += 1
-        elif c == "-":
-            x, y = 0, y + 6
-            i += 1
-        elif c == '"':
-            m = re.match(r'"[\d;]*', body[i:])
-            i += m.end() if m else 1
-        elif "?" <= c <= "~":
-            mask = ord(c) - 63
-            for dy in range(6):
-                if mask >> dy & 1:
-                    pixels[(x, y + dy)] = cor
-                    max_x, max_y = max(max_x, x), max(max_y, y + dy)
-            x += 1
-            i += 1
-        else:
-            i += 1
-    if not pixels:
-        return None
-    img = PILImage.new("RGB", (max_x + 1, max_y + 1), (0, 0, 0))
-    px = img.load()
-    for (px_x, px_y), idx in pixels.items():
-        px[px_x, px_y] = paleta.get(idx, (255, 255, 255))
-    return img
 
 class UnixPty:
     def __init__(self, argv, rows, cols, env, cwd):
@@ -245,9 +191,9 @@ class UnixPty:
                 return
             data = data[n:]
 
-    def set_size(self, rows, cols):
+    def set_size(self, rows, cols, xpix=0, ypix=0):
         try:
-            winsz = self._struct.pack("HHHH", rows, cols, 0, 0)
+            winsz = self._struct.pack("HHHH", rows, cols, min(xpix, 65535), min(ypix, 65535))
             self._fcntl.ioctl(self.master, self._termios.TIOCSWINSZ, winsz)
         except OSError:
             pass
@@ -295,7 +241,7 @@ class WinPty:
         except Exception:
             pass
 
-    def set_size(self, rows, cols):
+    def set_size(self, rows, cols, xpix=0, ypix=0):
         try:
             self.proc.setwinsize(rows, cols)
         except Exception:
@@ -428,6 +374,8 @@ class PtyPane:
         self._sel_painted = False
         self._primary_owned = False
         self._clipboard_texto = ""
+        self._imagens = OrderedDict()     # hash da sequência -> (primeiro código, grade de caracteres)
+        self._proximo_ladrilho = LADRILHO_INI
         self.style_cache = {}     # (campos do Char, é_cursor) -> estilo
         self.color_cache = {}
         self.line_cache = {}      # linha da tela -> runs atualmente desenhados
@@ -494,6 +442,8 @@ class PtyPane:
         self.offset = 0           # quantas linhas o usuário rolou para cima
         self.alt_saved = None
         self.pending = ""         # sequência de escape cortada entre dois blocos
+        self._dcs = None          # pedaços do DCS aberto (None = fora de DCS)
+        self._dcs_tam = 0
         self.last_cursor_y = 0
         self.cur_forma, self.cur_pisca, self.cur_on = "block", False, True
         self._cur_pos = None
@@ -511,7 +461,8 @@ class PtyPane:
 
         env = os.environ.copy()
         env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor",
-                    "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+                    "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
+                    "JTERM_SIXEL": "1", "JTERM_CELL": f"{self.cw}x{self.lh}"})
         env.setdefault("JICONES", icones_padrao())   # aqui emojis (acima de U+FFFF) não são confiáveis no Tk
         env.update(self.env_extra)
 
@@ -534,6 +485,7 @@ class PtyPane:
             self.safe_render()
             return
 
+        self._tamanho_pty()
         self.stop_io = threading.Event()
         threading.Thread(target=self.reader, args=(pty, q, self.stop_io), daemon=True).start()
         threading.Thread(target=self.writer, args=(pty, wq, self.stop_io), daemon=True).start()
@@ -638,11 +590,15 @@ class PtyPane:
         self.rows, self.cols = rows, cols
         self._resize_screen(rows, cols)
         if self.pty:
-            self.pty.set_size(rows, cols)
+            self._tamanho_pty()
         self.offset = min(self.offset, len(self.history))
         self._sel_dirty = True
         self.reset_text_lines()
         self.safe_render()
+
+    def _tamanho_pty(self):
+        """Linhas, colunas e área em pixels (de onde os programas tiram o tamanho da célula)."""
+        self.pty.set_size(self.rows, self.cols, self.cols * self.cw, self.rows * self.lh)
 
     # Redimensionamento da tela do pyte. O Screen.resize() do pyte tem dois problemas que
     # bagunçam o prompt (o prompt_toolkit calcula tudo relativo ao cursor): ao diminuir, ele
@@ -815,42 +771,110 @@ class PtyPane:
         self.safe_render()
 
     # ── emulação ──
-    def _sixel_clear(self):
-        pass  # Sixel fora da v1 jgrid: a sequência é consumida e nada é desenhado
-
-    def _sixel_show(self, body):
-        pass
-
     def feed(self, data):
         if self.pending:
             data, self.pending = self.pending + data, ""
-        m = PARTIAL_RE.search(data)
-        if m:
-            self.pending = data[m.start():]
-            data = data[:m.start()]
-        # Sixel: intercepta antes do pyte (que nao entende DCS de imagem)
-        if "\x1bP" in data:
-            partes, ultimo = [], 0
-            for m in SIXEL_RE.finditer(data):
-                partes.append((data[ultimo:m.start()], m.group(1)))
-                ultimo = m.end()
-            if partes:
-                resto = data[ultimo:]
-                for antes, corpo in partes:
-                    if antes:
-                        self.feed(antes)
-                    self._sixel_show(corpo)
-                if resto:
-                    self.feed(resto)
+        while data:
+            if self._dcs is None:
+                ini = data.find("\x1bP")
+                if ini < 0:
+                    m = PARTIAL_RE.search(data)
+                    if m:
+                        self.pending = data[m.start():]
+                        data = data[:m.start()]
+                    self._feed_texto(data)
+                    return
+                self._feed_texto(data[:ini])
+                self._dcs, self._dcs_tam = [], 0
+                data = data[ini + 2:]
+                continue
+            m = DCS_FIM_RE.search(data)
+            corpo = data if m is None else data[:m.start()]
+            self._dcs_tam += len(corpo)
+            if self._dcs_tam <= jsixel.MAX_CORPO:
+                self._dcs.append(corpo)
+            else:
+                self._dcs.clear()      # grande demais: continua engolindo até o ST
+            if m is None:
                 return
-            # DCS cortado entre blocos: guarda tudo como pendente
-            corte = data.index("\x1bP")
-            if corte:
-                self.feed(data[:corte])
-            self.pending = data[corte:]
+            resto = data[m.start():]
+            if resto == "\x1b":        # ST cortado entre blocos
+                self.pending = resto
+                return
+            partes, self._dcs = self._dcs, None
+            if resto.startswith("\x1b\\"):
+                if self._dcs_tam <= jsixel.MAX_CORPO:
+                    self._sixel_show("".join(partes))
+                data = resto[2:]
+            else:                      # CAN/SUB ou outro escape: abandona o DCS
+                data = resto if resto[0] == "\x1b" else resto[1:]
+
+    def _sixel_grade(self, seq):
+        """Sequência -> grade de caracteres (" " = célula sem pixel nenhum), com cache."""
+        cw, ch = self.cw, self.lh
+        chave = (hashlib.sha1(seq.encode("utf-8", "replace")).digest(), cw, ch)
+        item = self._imagens.get(chave)
+        if item:
+            self._imagens.move_to_end(chave)
+            return item[1]
+        fundo = tuple(int(DEFAULT_BG[i:i + 2], 16) for i in (1, 3, 5))
+        img = jsixel.decodificar(seq, fundo)
+        if img is None:
+            return None
+        ncol = min(-(-img.width // cw), self.cols)
+        nlin = -(-img.height // ch)
+        n = ncol * nlin
+        if n > LADRILHO_FIM - LADRILHO_INI:
+            return None
+        if self._proximo_ladrilho + n > LADRILHO_FIM:
+            self._proximo_ladrilho = LADRILHO_INI
+        ini = cod = self._proximo_ladrilho
+        self._proximo_ladrilho += n
+        for k, (i0, g) in list(self._imagens.items()):     # códigos reaproveitados: esquece a dona
+            if i0 < ini + n and ini < i0 + len(g) * len(g[0]):
+                del self._imagens[k]
+        ladrilhos = self.grade.p.ladrilhos
+        grade = []
+        for ty in range(nlin):
+            linha = []
+            for tx in range(ncol):
+                pedaco = img.crop((tx * cw, ty * ch, (tx + 1) * cw, (ty + 1) * ch))
+                c = chr(cod)
+                cod += 1
+                if pedaco.getchannel("A").getbbox():
+                    ladrilhos[c] = pedaco
+                    linha.append(c)
+                else:
+                    ladrilhos.pop(c, None)
+                    linha.append(" ")
+            grade.append(linha)
+        self._imagens[chave] = (ini, grade)
+        while len(self._imagens) > MAX_IMAGENS:
+            _, (i0, g) = self._imagens.popitem(last=False)
+            for k in range(i0, i0 + len(g) * len(g[0])):
+                ladrilhos.pop(chr(k), None)
+        return grade
+
+    def _sixel_show(self, seq):
+        """Escreve a imagem nas células a partir do cursor."""
+        grade = self._sixel_grade(seq)
+        if not grade:
             return
-        if "\x1b[2J" in data or "\x1b[3J" in data:
-            self._sixel_clear()
+        s = self.screen
+        x0 = s.cursor.x
+        for i, linha in enumerate(grade):
+            if i:
+                s.index()          # rola (e alimenta o histórico) se passar do fim
+            y = s.cursor.y
+            for dx, c in enumerate(linha[:max(0, s.columns - x0)]):
+                if c != " ":
+                    s.buffer[y][x0 + dx] = s.default_char._replace(data=c, bg=s.cursor.attrs.bg)
+            s.dirty.add(y)
+        # cursor abaixo da imagem; na tela alternativa a última linha não rola o app inteiro
+        if self.alt_saved is None or s.cursor.y < s.lines - 1:
+            s.index()
+
+    def _feed_texto(self, data):
         pos = 0
         for m in ALT_SCREEN_RE.finditer(data):
             self.stream.feed(data[pos:m.start()])
@@ -873,7 +897,6 @@ class PtyPane:
             s.erase_in_display(2)
             s.cursor_position()
         elif not enable and self.alt_saved is not None:
-            self._sixel_clear()
             rows, cx, cy = self.alt_saved
             self.alt_saved = None
             s.erase_in_display(2)
@@ -1260,7 +1283,7 @@ class PtyPane:
         return []
 
     def _row_text(self, i):
-        return "".join(t for _, t in self._row_runs(i))
+        return LADRILHO_RE.sub(" ", "".join(t for _, t in self._row_runs(i)))
 
     def _pos_from_event(self, x, y):
         """(linha_absoluta, coluna) sob o ponteiro, limitado à área visível."""

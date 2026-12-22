@@ -46,6 +46,7 @@ except ImportError:
     jstatus = None
 
 import jcore.jfcore as jfcore
+from jcore import jsixel
 import jcore.jprotege as jprotege
 
 from prompt_toolkit import Application
@@ -641,6 +642,98 @@ def gerar_corpo():
     return saida[:-1]  # sem a última quebra de linha
 
 
+class PreviaSixel:
+    """Preview em Sixel por fora do prompt_toolkit.
+
+    O texto do preview reserva a área com espaços cujo estilo muda a cada imagem: assim o
+    próprio prompt_toolkit reescreve (e apaga a imagem antiga) quando ela muda ou sai. Depois
+    do desenho dele, o Sixel é enviado uma única vez. A codificação roda em outra thread,
+    só depois de o cursor parar (debounce)."""
+    ESPERA = 0.12
+    TOPO = 4            # linha do terminal (base 0): cabeçalho + 3 linhas de texto do preview
+
+    def __init__(self):
+        self.cache = {}                 # chave -> (serial, sequência, descrição) ou None se falhou
+        self.serial = 0
+        self.pendente = self.timer = None
+        self.quer = self.desenhado = None
+
+    def limpar_pedido(self):
+        self.quer = None
+
+    def gerar(self, chave, caminho):
+        item = None
+        try:
+            _, _, tam, larg, alt = chave
+            if tam <= 40 * 1024 * 1024:
+                with Image.open(caminho) as img:
+                    desc = f" {img.format or ''} {img.size[0]}×{img.size[1]}"
+                seq = jsixel.codificar(caminho.read_bytes(), larg, alt)
+                if seq:
+                    self.serial += 1
+                    item = (self.serial, seq, desc)
+        except Exception:
+            pass
+        while len(self.cache) >= 16:
+            self.cache.pop(next(iter(self.cache)), None)
+        self.cache[chave] = item
+
+    def _agendar(self, chave, caminho):
+        if chave == self.pendente:
+            return
+        if self.timer:
+            self.timer.cancel()
+        self.pendente = chave
+
+        def trabalho():
+            self.gerar(chave, caminho)
+            if self.pendente == chave:
+                self.pendente = None
+            app.invalidate()
+        self.timer = threading.Timer(self.ESPERA, trabalho)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def fragmentos(self, e, pw, alt):
+        """Linhas do preview, ou None para usar o meio-bloco."""
+        if Image is None or not jsixel.suportado():
+            return None
+        cols, rows = max(8, pw - 2), max(2, alt - 4)
+        cw, ch = jsixel.celula()
+        try:
+            st = e.caminho.stat()
+        except OSError:
+            return None
+        chave = (str(e.caminho), st.st_mtime_ns, st.st_size, cols * cw, rows * ch)
+        nome = ("class:jf.dim", f" {e.nome}  ·  {jfcore.fmt_tamanho(e.tam)}\n")
+        if chave not in self.cache:
+            self._agendar(chave, e.caminho)
+            return [nome, ("class:jf.dim", " carregando…\n")]
+        item = self.cache[chave]
+        if item is None:
+            return None
+        serial, seq, desc = item
+        coluna = largura_lista() + 3        # separador + 1 de margem (base 1)
+        self.quer = (chave, coluna, self.TOPO + 1, seq)
+        fundo = getattr(jtheme, "PANE_BG", "#1a1b26")
+        vazio = (f"bg:{fundo} class:jfimg{serial}", " " * cols)
+        linhas = [nome, ("class:jf.dim", desc + "\n\n")]
+        for _ in range(rows):
+            linhas += [("class:jf.row", " "), vazio, ("class:jf.row", "\n")]
+        return linhas
+
+    def desenhar(self, saida):
+        if self.quer is None:
+            self.desenhado = None
+        elif self.quer != self.desenhado:
+            _, coluna, linha, seq = self.desenhado = self.quer
+            saida.write_raw(f"\x1b7\x1b[{linha};{coluna}H{seq}\x1b8")
+            saida.flush()
+
+
+previa = PreviaSixel()
+
+
 def preview_imagem(e, pw, alt):
     linhas = [("class:jf.dim", f" {e.nome}  ·  {jfcore.fmt_tamanho(e.tam)}\n")]
     if Image is None:
@@ -688,7 +781,7 @@ def gerar_preview():
             out.append(("class:jf.dim", f" … +{len(filhos) - alt}\n"))
         return out
     if e.caminho.suffix.lower() in jfcore.EXT_IMAGEM:
-        return preview_imagem(e, pw, alt)
+        return previa.fragmentos(e, pw, alt) or preview_imagem(e, pw, alt)
     try:
         with open(e.caminho, "rb") as f:
             bloco = f.read(8192)
@@ -1093,6 +1186,8 @@ layout = Layout(HSplit([
 
 estilo = Style.from_dict(jfcore.estilos(jtheme))
 app = Application(layout=layout, key_bindings=teclas, style=estilo, full_screen=True, mouse_support=True)
+app.before_render += lambda _: previa.limpar_pedido()
+app.after_render += lambda _: previa.desenhar(app.renderer.output)
 
 
 # ── atualização automática ───────────────────────────────────────────────────
@@ -1190,6 +1285,7 @@ def main(argv=None) -> int:
             destacar = None
             if S.opts.pick and S.opts.salvar is not None and S.modo == "normal" and S.resultado is None:
                 abrir_prompt("salvar", "Salvar como", S.opts.salvar or "")
+            previa.desenhado = None    # tela nova: a imagem precisa ser enviada de novo
             try:
                 app.run(pre_run=iniciar_vigia)
             except EOFError:           # o terminal sumiu no meio (ex.: janela do JTerm fechada)
