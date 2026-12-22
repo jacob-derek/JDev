@@ -21,6 +21,16 @@ from html import escape as esc
 from itertools import islice
 from pathlib import Path
 
+from prompt_toolkit import PromptSession, print_formatted_text, HTML
+from prompt_toolkit.application import get_app_or_none
+from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.history import FileHistory, InMemoryHistory
+from prompt_toolkit.lexers import Lexer
+from prompt_toolkit.shortcuts import CompleteStyle
+from prompt_toolkit.styles import Style, merge_styles
+
 # Este arquivo também é iniciado diretamente (`python3 jcore/JShell.py`), por
 # exemplo ao abrir um shell no TTY. Nesse caso Python põe `jcore/` no sys.path,
 # mas não a raiz do projeto; imports `jcore.*` falham e comandos como `tema`
@@ -50,16 +60,6 @@ except ImportError:
     PASTA, PASTA_ABERTA, ARQUIVO, LINK = "📁", "📂", "📄", "🔗"
     def _icone_ls(nome, tipo="f"):
         return PASTA if tipo == "d" else LINK if tipo == "l" else ARQUIVO
-
-from prompt_toolkit import PromptSession, print_formatted_text, HTML
-from prompt_toolkit.application import get_app_or_none
-from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.formatted_text import FormattedText
-from prompt_toolkit.history import FileHistory, InMemoryHistory
-from prompt_toolkit.lexers import Lexer
-from prompt_toolkit.shortcuts import CompleteStyle
-from prompt_toolkit.styles import Style, merge_styles
 
 try:
     import jcore.jtheme as jtheme  # paleta compartilhada do JDev (opcional: sem ele vale o Tokyo Night embutido)
