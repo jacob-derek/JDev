@@ -1,12 +1,12 @@
 # JDev
 
-<!-- Espaço reservado para docs/img/banner.png (banner da vitrine). -->
+![JDev — banner da vitrine](docs/img/banner.png)
 
 Eu fiz o JDev porque uso o computador todos os dias e queria um ambiente que tivesse a minha cara. Gosto de montar as peças do meu jeito; quando uma pronta não combina comigo, prefiro construir a que falta. O JDev reúne meu gerenciador de janelas, desktop, terminal e ferramentas em Linux/X11.
 
 É um projeto pessoal e experimental. Eu uso e testo principalmente no Void Linux com X11. Pode quebrar ou exigir ajustes em outras máquinas; não prometo compatibilidade universal.
 
-<!-- Espaço reservado para docs/img/jdev-principal.png (imagem principal). -->
+![JDev em uso](docs/img/jdev-principal.png)
 
 | JWM sem interface do JDesk | Monitor vertical |
 |---|---|
@@ -14,7 +14,9 @@ Eu fiz o JDev porque uso o computador todos os dias e queria um ambiente que tiv
 
 ![JDesk e JBar](docs/img/desktop.png)
 
-<!-- Espaço reservado para docs/img/jcat.gif (JCat escaminha). -->
+<p align="center">
+  <img src="docs/img/jcat.gif" alt="JCat escaminha" width="180">
+</p>
 
 ## O que tem nele
 
@@ -33,7 +35,7 @@ Eu fiz o JDev porque uso o computador todos os dias e queria um ambiente que tiv
 
 Há também ferramentas opcionais em `tools/`, como JSlides e JPlayer. Elas têm dependências próprias e não são necessárias para iniciar o ambiente principal.
 
-<!-- Espaço reservado para docs/img/jdev-movimento.gif (GIF de movimento). -->
+![JDev em movimento](docs/img/jdev-movimento.gif)
 
 ## Como eu uso
 
