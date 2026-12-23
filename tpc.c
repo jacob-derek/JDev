@@ -272,6 +272,23 @@ static int interseta(int x, int y, int w, int h) {
 }
 static int raio_tema = 25;
 static int raio(int W, int H) { int R = raio_tema; if (R > W / 2) R = W / 2; if (R > H / 2) R = H / 2; return R; }
+/* O JWM grava o raio do tema atual aqui e manda SIGUSR1: trocar de tema muda o canto na hora,
+   sem reiniciar o TPC (acme/carbon = 0, os outros arredondam de volta). */
+static void ler_raio_cache(void) {
+    const char *cache = getenv("XDG_CACHE_HOME");
+    char caminho[1024];
+    if (cache && cache[0]) snprintf(caminho, sizeof caminho, "%s/jdev/tpc-raio", cache);
+    else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) return;
+        snprintf(caminho, sizeof caminho, "%s/.cache/jdev/tpc-raio", home);
+    }
+    FILE *f = fopen(caminho, "r");
+    if (!f) return;
+    int r;
+    if (fscanf(f, "%d", &r) == 1) { if (r < 0) r = 0; if (r > 64) r = 64; raio_tema = r; }
+    fclose(f);
+}
 
 static Jan *achar(Window w) { for (int k = 0; k < n_cena; k++) if (cena[k]->w == w) return cena[k]; return NULL; }
 static void dano_jan(Jan *j) { if (j->mapeada && !j->eh_overlay) somar_caixa(j->x - DESLOC(j->bw), j->y - DESLOC(j->bw), j->W, j->H, 2); }
@@ -842,7 +859,7 @@ int main(int argc, char **argv) {
     double prox = 0, prox_relogio = agora_s() + relogio_s, prox_stat = agora_s() + 5;
     for (;;) {
         while (XPending(d)) { XEvent e; XNextEvent(d, &e); tratar(&e); }
-        if (sinal_usr1) { sinal_usr1 = 0; for (int k = 0; k < n_cena; k++) cena[k]->cor_ok = 0; causa_tela = 5; tela_toda(); }
+        if (sinal_usr1) { sinal_usr1 = 0; ler_raio_cache(); for (int k = 0; k < n_cena; k++) cena[k]->cor_ok = 0; causa_tela = 5; tela_toda(); }
         if (ressinc) { ressinc = 0; ressincronizar(); }
         double agora = agora_s();
         if (agora < borda_ate) {                   /* fade de foco: so o anel das duas janelas, e a cor delas e reamostrada */

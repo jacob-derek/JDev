@@ -239,10 +239,13 @@ class TestJwmPublicaContador(unittest.TestCase):
             clients={}, _pix_cache={}, _anim={}, tema_rev=0,
             _color=lambda cor: cor, _set_border=lambda _c: None,
             dpy=types.SimpleNamespace(flush=lambda: None),
-            _write_state=lambda: None, _avisar=lambda *_args: None)
+            _write_state=lambda: None, _avisar=lambda *_args: None,
+            _aplicar_wallpaper=mock.Mock(), _atualizar_raio_tpc=mock.Mock())
         with mock.patch.object(JWM.importlib, "reload", wraps=importlib.reload) as recarregar:
             JWM.JWM._aplicar_tema(falso)
         recarregar.assert_called_once_with(JWM._T)
+        falso._aplicar_wallpaper.assert_called_once_with()
+        falso._atualizar_raio_tpc.assert_called_once_with()
 
 
 if __name__ == "__main__":

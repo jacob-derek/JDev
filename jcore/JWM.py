@@ -846,9 +846,33 @@ class JWM:
             pass
         nome = getattr(_T, "NOME", "?")
         log.info("Cores recarregadas (tema %s)", nome)
+        self._aplicar_wallpaper()
+        self._atualizar_raio_tpc()
         self.tema_rev += 1
         self._write_state()
         self._avisar("JWM", f"Cores recarregadas: {nome}")
+
+    def _aplicar_wallpaper(self) -> None:
+        """Troca o wallpaper junto com o tema, sem esperar a próxima sessão."""
+        script = APP_DIR / "jwm-wallpaper"
+        if not script.is_file():
+            return
+        try:
+            subprocess.Popen(["sh", str(script)], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            log.exception("Não foi possível aplicar o wallpaper do tema")
+
+    def _atualizar_raio_tpc(self) -> None:
+        """Grava o raio do tema e avisa o TPC (SIGUSR1) para arredondar/des-arredondar na hora."""
+        try:
+            JDEV_CACHE.mkdir(parents=True, exist_ok=True)
+            (JDEV_CACHE / "tpc-raio").write_text(f"{int(getattr(_T, 'CORNER_R', 14))}\n", encoding="utf-8")
+            subprocess.run(["pkill", "-USR1", "-x", "tpc"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=1, check=False)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            log.debug("Não consegui avisar o TPC do raio novo", exc_info=True)
 
     def _grab_window_buttons(self, win, wid: int) -> None:
         """Implementa foco por clique sem perder o clique original do aplicativo.
