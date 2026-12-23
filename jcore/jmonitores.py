@@ -45,8 +45,8 @@ def _coberto(ret: Ret, monitores: list[Ret]) -> bool:
                               for mx in (mx, mx + mw)})
     ys = sorted({y, y + h} | {min(max(my, y), y + h) for _mx, my, _mw, mh in monitores
                               for my in (my, my + mh)})
-    for x1, x2 in zip(xs, xs[1:]):
-        for y1, y2 in zip(ys, ys[1:]):
+    for x1, x2 in zip(xs, xs[1:], strict=False):
+        for y1, y2 in zip(ys, ys[1:], strict=False):
             cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
             if not any(mx <= cx < mx + mw and my <= cy < my + mh
                        for mx, my, mw, mh in monitores):
