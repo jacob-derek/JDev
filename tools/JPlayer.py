@@ -5,24 +5,31 @@ Uso:
   JPlayer.py [pasta]                 musicas locais (padrao: pasta atual)
   JPlayer.py yt slipknot eeyore      busca no YouTube e toca via mpv
   JPlayer.py --yt "slipknot eeyore"  idem
+  JPlayer.py LINK             playlist ou album do YouTube / YouTube Music
   JPlayer.py --256 ...               capa em 256 cores
 
 Teclas:
-  /       buscar no YouTube          l       voltar pra fila local
+  /       buscar ou colar um link    l       voltar pra fila local
+  a       tela de albuns salvos      g       guardar a playlist atual
   espaco  pausa / continua           n / p   proxima / anterior
   <- / -> volta / avanca 5s          cima/baixo navegar, enter toca
   + / -   volume                     s       aleatorio
   r       repetir faixa              q       sair
 
+Na tela de albuns: setas navegam, enter abre, d d remove, a ou esc volta.
+
 Dependencias (Void): python3-Pillow, mpv, yt-dlp
   sudo xbps-install -S python3-Pillow mpv yt-dlp
-Streaming apenas: nada e baixado nem guardado.
+Streaming apenas: o audio nunca e baixado. Albuns salvos guardam so nomes, links e
+miniaturas das capas.
 """
 import io, json, os, random, re, select, shutil, signal, socket
 import subprocess, sys, tempfile, termios, threading, time, tty
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import jalbuns
 
 try:
     from PIL import Image
@@ -507,6 +514,12 @@ class App:
         self.last_sec = -1; self.resized = False; self.need = set()
         self.searching = False; self.query = ""
         self.audio = MpvAudio(self.volume)
+        self.view = "player"                 # ou "albuns"
+        self.lib = jalbuns.Biblioteca()
+        self.playlist = None                 # album na fila (salvo ou nao)
+        self.asel = 0; self.apagar = None
+        self.tiles = {}                      # (video, cols, celula, sixel) -> desenho da capa
+        self.tiles_thread = None; self.pagina = None
         if Image is None:
             self.say("sem capa: instale python3-Pillow", 3600)
         if yt_query:
@@ -516,7 +529,168 @@ class App:
         self.notice = text; self.notice_until = time.time() + seconds
         self.need.add("info")
 
+    # ---- playlists e albuns
+    def abrir_link(self, url):
+        self.say("lendo a playlist ...", 90)
+        self.render(force=True)
+        try:
+            album = jalbuns.ler_link(url)
+        except Exception as exc:
+            self.say(f"nao abriu: {exc}", 10)
+            return
+        self.tocar_album(album)
+        salvo = any(a["id"] == album["id"] for a in self.lib.albuns)
+        self.say(f"{len(album['faixas'])} faixa(s)" + ("" if salvo else " · g guarda nos albuns"), 8)
+
+    def tocar_album(self, album):
+        self.playlist = album
+        self.queue = [Track(f["titulo"], f.get("artista", ""), f.get("duracao", 0),
+                            url=f"https://www.youtube.com/watch?v={f['id']}",
+                            thumb=f"https://i.ytimg.com/vi/{f['id']}/maxresdefault.jpg",
+                            label=f"{f['titulo']}  [{fmt(f['duracao'])}]" if f.get("duracao") else f["titulo"])
+                      for f in album["faixas"]]
+        self.mode = "playlist"; self.view = "player"
+        self.index = -1; self.sel = 0; self.scroll = 0
+        self.need.add("all")
+        self.play(0)
+
+    def guardar(self):
+        if self.mode != "playlist" or not self.playlist:
+            self.say("abra uma playlist primeiro: / e cole o link", 5)
+            return
+        try:
+            novo = self.lib.guardar(self.playlist)
+        except Exception as exc:
+            self.say(f"nao guardou: {exc}", 10)
+            return
+        self.say("guardado nos albuns (a)" if novo else "album atualizado", 5)
+
+    def abrir_albuns(self):
+        self.view = "albuns"; self.apagar = None; self.pagina = None
+        self.asel = max(0, min(self.asel, len(self.lib.albuns) - 1))
+        if self.lib.erro:
+            self.say(self.lib.erro, 15)
+        self.need.add("all")
+
+    def tecla_albuns(self, k):
+        """True se a tecla foi tratada pela tela de albuns."""
+        total = len(self.lib.albuns)
+        g = self.grade(*shutil.get_terminal_size((80, 24)))
+        passos = {RIGHT: 1, LEFT: -1, UP: -g["por_linha"], DOWN: g["por_linha"],
+                  PGUP: -g["por_pagina"], PGDN: g["por_pagina"]}
+        passo = next((v for teclas, v in passos.items() if k in teclas), None)
+        if k in ("a", "A", "\x1b"):
+            self.view = "player"; self.need.add("all")
+        elif passo is not None:
+            if 0 <= self.asel + passo < total:
+                self.asel += passo
+                self.apagar = None; self.need.add("sel")
+        elif k in ("\r", "\n"):
+            if total:
+                self.tocar_album(self.lib.albuns[self.asel])
+        elif k in ("d", "D"):
+            if total:
+                alvo = self.lib.albuns[self.asel]
+                if self.apagar != alvo["id"]:
+                    self.apagar = alvo["id"]
+                    self.say(f"d de novo remove: {alvo['titulo']}", 5)
+                else:
+                    try:
+                        self.lib.remover(alvo["id"])
+                    except Exception as exc:
+                        self.say(f"nao removeu: {exc}", 10)
+                    self.abrir_albuns()
+        else:
+            return False
+        return True
+
+    def grade(self, W, H):
+        cols = 20 if W >= 100 and H >= 30 else 16
+        por_linha = max(1, (W - 2) // (cols + 3))
+        linhas = max(1, (H - 4) // (cols // 2 + 3))
+        por_linha = min(por_linha, 12)
+        linhas = min(linhas, max(1, 12 // por_linha))     # ate 12 capas: cabe no cache do Sixel
+        return {"cols": cols, "por_linha": por_linha, "por_pagina": por_linha * linhas}
+
+    def chave_tile(self, album, cols):
+        sx = usar_sixel()
+        return (album["faixas"][0]["id"], cols, jsixel.celula() if sx else None, sx)
+
+    def desenho_capa(self, chave):
+        """Roda na thread: baixa a capa e ja codifica, sem travar o teclado."""
+        video, cols, _, sx = chave
+        data = jalbuns.capa(video, fetch_thumb)
+        if data and Image is not None:
+            try:
+                if sx:
+                    seq = sixel_cover(data, cols)
+                    if seq:
+                        return [seq]
+                return build_cover(data, cols, self.truecolor)
+            except Exception:
+                pass
+        return placeholder(cols, "sem capa")
+
+    def carregar_tiles(self, chaves):
+        if self.tiles_thread and self.tiles_thread.is_alive():
+            return           # quando terminar, o proximo desenho pede o que faltar
+
+        def trabalho():
+            for chave in chaves:
+                self.tiles[chave] = self.desenho_capa(chave)
+                self.need.add("tiles")
+        while len(self.tiles) > 48:
+            self.tiles.pop(next(iter(self.tiles)))
+        self.tiles_thread = threading.Thread(target=trabalho, daemon=True)
+        self.tiles_thread.start()
+
+    def tela_albuns(self, W, H, need):
+        g = self.grade(W, H)
+        cols, por_linha, n = g["cols"], g["por_linha"], g["por_pagina"]
+        total = len(self.lib.albuns)
+        pagina = self.asel // n
+        inteiro = "all" in need or pagina != self.pagina
+        self.pagina = pagina
+        out = []
+        if inteiro:
+            titulo = f"ALBUNS · {total}"
+            out.append(f"{RESET}{ESC}[2J{ESC}[1;2H{WINE}{BOLD}JPLAYER{RESET}  {DIM}{titulo}{RESET}"
+                       f"{ESC}[2;2H{LINE}{'─' * (W - 2)}{RESET}")
+            self.desenhados = set()
+            if not total:
+                out.append(f"{ESC}[4;2H{TEXT}{clip('Nenhum album ainda.', W - 2)}{RESET}"
+                           f"{ESC}[5;2H{DIM}{clip('a volta · / cola um link · g guarda', W - 2)}{RESET}")
+        faltam = []
+        for pos, album in enumerate(self.lib.albuns[pagina * n:(pagina + 1) * n]):
+            linha = 3 + (pos // por_linha) * (cols // 2 + 3)
+            col = 2 + (pos % por_linha) * (cols + 3)
+            chave = self.chave_tile(album, cols)
+            arte = self.tiles.get(chave)
+            if arte is None:
+                faltam.append(chave)
+                if inteiro:
+                    arte_tmp = placeholder(cols, "...")
+                    out += [f"{ESC}[{linha + i};{col}H{t}" for i, t in enumerate(arte_tmp)]
+            elif pos not in self.desenhados:
+                self.desenhados.add(pos)
+                out += [f"{ESC}[{linha + i};{col}H{ESC}[{cols}X" for i in range(cols // 2)]
+                out += [f"{ESC}[{linha + i};{col}H{t}" for i, t in enumerate(arte)]
+            estilo = GREEN + REV if pagina * n + pos == self.asel else TEXT
+            base = linha + cols // 2
+            out.append(f"{ESC}[{base};{col}H{estilo}{clip(album['titulo'], cols).ljust(cols)}{RESET}"
+                       f"{ESC}[{base + 1};{col}H{DIM}{clip(album['artista'], cols).ljust(cols)}{RESET}")
+        notice = self.notice if time.time() < self.notice_until else ""
+        dica = notice or "setas navega · enter toca · d remove · a volta · q sai"
+        out.append(f"{ESC}[{H};1H{ESC}[2K{ESC}[{H};2H{RED if notice else DIM}{clip(dica, W - 2)}{RESET}")
+        if faltam:
+            self.carregar_tiles(faltam)
+        return "".join(out)
+
     def do_search(self, query):
+        url = jalbuns.link_youtube(query)
+        if url:
+            self.abrir_link(url)
+            return
         self.say(f"buscando no YouTube: {query} ...", 60)
         self.render(force=True)
         try:
@@ -556,7 +730,10 @@ class App:
         self.ensure_visible(); self.need.add("all")
 
     def _thumb(self, track):
-        data = fetch_thumb(track.thumb)
+        if self.mode == "playlist":     # capas de album ficam em cache
+            data = jalbuns.capa(track.url.rsplit("=", 1)[-1], fetch_thumb)
+        else:
+            data = fetch_thumb(track.thumb)
         if data and self.index >= 0 and self.queue[self.index] is track:
             self.cover_data = data; self.cover_hash = hash(data)
             self.need.add("cover")
@@ -608,8 +785,15 @@ class App:
             return True
         if k in ("q", "Q"):
             return False
-        elif k == "/":
-            self.searching = True; self.query = ""; self.need.add("footer")
+        if self.view == "albuns" and k != "/" and self.tecla_albuns(k):
+            return True
+        if k == "/":
+            self.view = "player"; self.need.add("all")
+            self.searching = True; self.query = ""
+        elif k in ("a", "A"):
+            self.abrir_albuns()
+        elif k in ("g", "G"):
+            self.guardar()
         elif k in ("l", "L"):
             self.back_to_local()
         elif k == " ":
@@ -682,7 +866,8 @@ class App:
 
     def part_header(self, L):
         W = L["W"]
-        right = "YouTube" if self.mode == "youtube" else str(self.root)
+        right = ("YouTube" if self.mode == "youtube" else
+                 self.playlist["titulo"] if self.mode == "playlist" else str(self.root))
         right = clip(right, W - 14)
         return (f"{ESC}[1;1H{ESC}[2K{ESC}[1;2H{WINE}{BOLD}JPLAYER{RESET}"
                 f"{ESC}[1;{max(10, W - len(right))}H{DIM}{right}{RESET}"
@@ -726,7 +911,7 @@ class App:
 
     def part_queue(self, L):
         x0, rw = L["x0"], L["rw"]
-        nome = "YOUTUBE" if self.mode == "youtube" else "FILA"
+        nome = {"youtube": "YOUTUBE", "playlist": "PLAYLIST"}.get(self.mode, "FILA")
         out = [f"{ESC}[10;{x0}H{DIM}{nome} · {len(self.queue)} faixa(s){RESET}{ESC}[K"]
         for i in range(L["qrows"]):
             row, idx = 11 + i, self.scroll + i
@@ -741,13 +926,14 @@ class App:
     def part_footer(self, L):
         W, H = L["W"], L["H"]
         if self.searching:
-            text = f"buscar no YouTube: {self.query}▌   (enter busca · esc cancela)"
+            fim = self.query[-max(10, W - 50):]      # link comprido: mostra o final
+            text = f"buscar ou colar link: {fim}▌   (enter · esc cancela)"
             style = GREEN
         else:
-            text = ("/ youtube · l local · espaço pausa · n/p faixa · ←/→ ±5s · "
-                    "↑/↓ fila · enter toca · +/- volume · s aleatório · r repetir · q sai"
+            text = ("/ youtube/link · a álbuns · g guarda · l local · espaço pausa · n/p faixa · ←/→ ±5s · "
+                    "enter toca · +/- volume · s aleatório · r repetir · q sai"
                     if W >= 100 else
-                    "/ youtube · espaço pausa · n/p · enter toca · q sai")
+                    "/ youtube · a álbuns · g guarda · espaço pausa · n/p · q sai")
             style = DIM
         return f"{ESC}[{H};1H{ESC}[2K{ESC}[{H};2H{style}{clip(text, W - 2)}{RESET}"
 
@@ -760,6 +946,9 @@ class App:
         need, self.need = self.need, set()
         if W < 44 or H < 12:
             os.write(1, f"{ESC}[2J{ESC}[1;1Hterminal pequeno demais ({W}x{H})".encode())
+            return
+        if self.view == "albuns":
+            os.write(1, self.tela_albuns(W, H, need).encode())
             return
         L = self.layout(W, H)
         out = []
@@ -825,6 +1014,9 @@ def main():
     yt_query = ""
     if args and args[0] in ("yt", "--yt"):
         yt_query = " ".join(args[1:]).strip()
+        folder = Path.cwd()
+    elif args and not Path(args[0]).is_dir() and jalbuns.link_youtube(args[0]):
+        yt_query = args[0]
         folder = Path.cwd()
     elif args:
         folder = Path(args[0]).expanduser()
