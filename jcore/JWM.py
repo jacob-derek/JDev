@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from jcore.jmonitores import deslocamentos as _deslocamentos_monitores
+from jcore.jmonitores import prender_na_uniao as _prender_na_uniao
 from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 
 try:
@@ -47,7 +49,7 @@ try:  # paleta compartilhada (opcional): sem o jtheme.py ao lado vale o Tokyo Ni
 except ImportError:
     from types import SimpleNamespace as _NS
     _T = _NS(PANE_BG="#1a1b26", BORDER="#56566e", FOCUS="#b04a67", FLOAT="#e0af68", MODE="#9ece6a",
-             GAP=8, BAR_H=44)
+             GAP=8, OUTER_GAP=8, BAR_H=44, BORDER_W=2)
 LOG_PATH = Path.home() / ".cache" / "jwm.log"
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
 logging.basicConfig(
@@ -64,7 +66,7 @@ COLOR_BORDER = _T.BORDER
 COLOR_FOCUS = _T.FOCUS
 COLOR_FLOAT = _T.FLOAT
 COLOR_MODE = _T.MODE     # borda da janela ativa enquanto o modo resize está ligado
-BORDER = 2
+BORDER = _T.BORDER_W
 # Fade da cor da borda ao ganhar/perder foco (JWM_ANIM=0 desliga; JWM_ANIM_MS muda a duração).
 ANIM = os.environ.get("JWM_ANIM", "1").strip().lower() not in {"0", "no", "false", "off"}
 
@@ -82,7 +84,7 @@ def _misturar(a: str, b: str, t: float) -> str:
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(ca, cb, strict=True))
 
 GAP = _T.GAP         # espaço entre janelas em mosaico
-OUTER = _T.GAP       # espaço entre o mosaico e a borda do monitor
+OUTER = _T.OUTER_GAP  # espaço entre o mosaico e a borda do monitor
 PORTRAIT_ROWS = True  # monitor em pé (altura > largura): janelas empilhadas em linhas, não lado a lado
 DESK_TENTATIVAS, DESK_JANELA = 3, 60   # JDesk: reinicia até 3 vezes por minuto, depois desiste
 JDESK_BAR = _T.BAR_H  # faixa da barra do JDesk, no RODAPÉ do monitor primário (Super+Shift+B esconde)
@@ -395,10 +397,22 @@ class JWM:
         found, primary = self._ler_monitores()
         if not found:
             found = [(0, 0, self.width, self.height)]
-        self.monitors = sorted(found, key=lambda r: (r[0], r[1]))
+        novos = sorted(found, key=lambda r: (r[0], r[1]))
+        # A disposição é normalizada para a origem: mexer um pouquinho no VGA pode deslocar
+        # o HDMI inteiro no espaço absoluto. Leva cada janela junto com o monitor dela, para
+        # ela ficar no mesmo lugar da tela física em vez de "voar" para outro canto.
+        mudancas = _deslocamentos_monitores(self.monitors, novos)
+        self.monitors = novos
         self.desk_monitor = self.monitors.index(primary) if primary in self.monitors else 0
+        if self.active_monitor in mudancas:
+            self.active_monitor = mudancas[self.active_monitor][0]
         self.active_monitor = max(0, min(self.active_monitor, len(self.monitors) - 1))
         for c in self.clients.values():
+            if c.monitor in mudancas:
+                _novo, dx, dy = mudancas[c.monitor]
+                if dx or dy:
+                    x, y, w, h = c.geom
+                    c.geom = (x + dx, y + dy, w, h)
             x, y, w, h = c.geom
             c.monitor = self._monitor_for_point(x + w // 2, y + h // 2)
 
@@ -1001,11 +1015,8 @@ class JWM:
                 barra_y = m0y + m0h - bot0
                 if y < m0y + m0h and y + h > barra_y:
                     y = max(by1, barra_y - h)
-            cx, cy = x + w // 2, y + h // 2
-            mx, my, mw, mh = self._monitor_rect(self._monitor_for_point(cx, cy))
-            if not (mx <= cx < mx + mw and my <= cy < my + mh):  # centro no vazio entre monitores
-                y += min(max(cy, my), my + mh - 1) - cy
-                x += min(max(cx, mx), mx + mw - 1) - cx
+            # Beiradas reais: nada de parar no vazio acima/abaixo do monitor desalinhado.
+            x, y, w, h = _prender_na_uniao((x, y, w, h), self.monitors)
             c.geom = (x, y, w, h)
             c.monitor = self._monitor_for_point(x + w // 2, y + h // 2)
             self._place(c, *c.geom)
@@ -1536,7 +1547,8 @@ class JWM:
         elif direction == "right": x += MOVE_STEP
         elif direction == "up": y -= MOVE_STEP
         elif direction == "down": y += MOVE_STEP
-        c.geom = (max(0, min(x, self.width - w)), max(0, min(y, self.height - h)), w, h)
+        c.geom = _prender_na_uniao(
+            (max(0, min(x, self.width - w)), max(0, min(y, self.height - h)), w, h), self.monitors)
         c.monitor = self._monitor_for_point(c.geom[0] + w // 2, c.geom[1] + h // 2)
         self.active_monitor = c.monitor
         self.arrange()
@@ -1577,7 +1589,9 @@ class JWM:
         sx, sy, sw, sh = self.drag["geom"]
         if self.drag["button"] == 1:
             x, y = sx + dx, sy + dy
-            c.geom = (max(0, min(x, self.width - sw)), max(0, min(y, self.height - sh)), sw, sh)
+            c.geom = _prender_na_uniao(
+                (max(0, min(x, self.width - sw)), max(0, min(y, self.height - sh)), sw, sh),
+                self.monitors)
             c.monitor = self._monitor_for_point(c.geom[0] + sw // 2, c.geom[1] + sh // 2)
             self.active_monitor = c.monitor
         else:

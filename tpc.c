@@ -270,7 +270,8 @@ static int interseta(int x, int y, int w, int h) {
         if (x < fq[k].x + fq[k].width && x + w > fq[k].x && y < fq[k].y + fq[k].height && y + h > fq[k].y) return 1;
     return 0;
 }
-static int raio(int W, int H) { int R = 25; if (R > W / 2) R = W / 2; if (R > H / 2) R = H / 2; return R; }
+static int raio_tema = 25;
+static int raio(int W, int H) { int R = raio_tema; if (R > W / 2) R = W / 2; if (R > H / 2) R = H / 2; return R; }
 
 static Jan *achar(Window w) { for (int k = 0; k < n_cena; k++) if (cena[k]->w == w) return cena[k]; return NULL; }
 static void dano_jan(Jan *j) { if (j->mapeada && !j->eh_overlay) somar_caixa(j->x - DESLOC(j->bw), j->y - DESLOC(j->bw), j->W, j->H, 2); }
@@ -641,6 +642,28 @@ static void quadro(void) {
     quadro_fim(T0, T1, T2, agora_s());
 }
 
+/* Segundo monitor ligado/desligado: a raiz muda de tamanho e o buffer precisa nascer de novo.
+   Sem isto o TPC continua pintando só na largura antiga (ex.: 1600) numa tela de 3200. */
+static void redimensionar_tela(int w, int h) {
+    if (w <= 0 || h <= 0 || (w == tela_w && h == tela_h)) return;
+    XWindowAttributes oat;
+    if (!XGetWindowAttributes(d, overlay, &oat)) return;
+    Pixmap novo_pm = XCreatePixmap(d, overlay, w, h, oat.depth);
+    Picture novo_pic = XRenderCreatePicture(d, novo_pm, XRenderFindVisualFormat(d, oat.visual), 0, NULL);
+    GC novo_gc = XCreateGC(d, novo_pm, 0, NULL);
+    if (pic_fundo) XRenderFreePicture(d, pic_fundo);
+    if (gc_borda) XFreeGC(d, gc_borda);
+    if (fundo_pm) XFreePixmap(d, fundo_pm);
+    fundo_pm = novo_pm; pic_fundo = novo_pic; gc_borda = novo_gc;
+    tela_w = w; tela_h = h;
+    n_dano = 0;
+    papel_sujo = 1;
+    ressinc = 1;
+    causa_tela = 5;
+    tela_toda();
+    if (depurar) fprintf(stderr, "tpc: tela agora %dx%d; buffer refeito\n", tela_w, tela_h);
+}
+
 static void tratar(XEvent *e) {
     if (dano_evento >= 0 && e->type == dano_evento) {
         XDamageNotifyEvent *de = (XDamageNotifyEvent *)e;
@@ -696,6 +719,7 @@ static void tratar(XEvent *e) {
         break;
     case ConfigureNotify: {
         XConfigureEvent *c = &e->xconfigure;
+        if (c->window == raiz) { redimensionar_tela(c->width, c->height); break; }
         if (c->window == overlay) break;
         if (c->event == raiz) {                    /* mover, redimensionar OU mudar a ordem da pilha */
             st_ev[1]++;
@@ -804,8 +828,9 @@ int main(int argc, char **argv) {
     if (getenv("TPC_BP")) backpressure = atoi(getenv("TPC_BP"));
     if (getenv("TPC_VERIFICAR")) verificar = atoi(getenv("TPC_VERIFICAR"));
     if (getenv("TPC_DEBUG")) { depurar = atoi(getenv("TPC_DEBUG")); if (depurar < 1) depurar = 1; }
+    if (getenv("TPC_RAIO")) { raio_tema = atoi(getenv("TPC_RAIO")); if (raio_tema < 0) raio_tema = 0; if (raio_tema > 64) raio_tema = 64; }
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = ao_usr1; sigaction(SIGUSR1, &sa, NULL);   /* sem SA_RESTART: acorda o select() */
-    XSelectInput(d, raiz, SubstructureNotifyMask | ExposureMask | PropertyChangeMask);
+    XSelectInput(d, raiz, SubstructureNotifyMask | StructureNotifyMask | ExposureMask | PropertyChangeMask);
     ressincronizar();      /* varredura inicial: janelas que ja estavam na tela (e a ordem delas) */
     printf("TooPrettyComposer no ar: opacidade %.2f, sem sombra, sem blur, so bonito. (dano parcial, %.0f quadros/s)\n", opacidade, 1.0 / quadro_s);
     fflush(stdout);
