@@ -140,7 +140,7 @@ class TestPaleta(Base):
         self.assertFalse(JBar.recarregar_paleta())
 
     def test_variavel_jtheme_nao_trava_a_recarga(self):
-        with mock.patch.dict(os.environ, {"JTHEME": "dawn"}):
+        with mock.patch.dict(os.environ, {"JTHEME": "acme"}):
             self.grava("gruvbox")
             JBar.recarregar_paleta()
         self.assertEqual(JBar.PILL_BG, jtheme.THEMES["gruvbox"]["bg_alt"])

@@ -50,11 +50,17 @@ class TestOrcamento(unittest.TestCase):
         self.assertEqual(b.largura_esquerda(0, 0, IW), 0)
         self.assertEqual(b.largura_esquerda(0, 2, IW), 68)
 
+    def test_relogio_a_direita_encosta_nos_modulos(self):
+        cx, ic, _ = b.orcamento_barra(1000, G, CW, 800, WS, [], IW, 30, relogio="direita")
+        self.assertEqual(cx, 800 - G - CW)
+        self.assertLessEqual(G + b.largura_esquerda(WS, ic, IW), cx - G)
+
     def test_forma_da_capsula(self):
-        f = b.faixas_capsula(10, 5, 110, 39)
+        f = b.faixas_capsula(10, 5, 110, 39, raio=14)  # raio explícito: acme/carbon têm canto 0
         self.assertEqual(len(f), 34)
         self.assertGreater(f[17][2], f[0][2])           # meio mais largo que a ponta
         self.assertTrue(all(x >= 10 and x + w <= 110 for x, _y, w, _h in f))
+        self.assertEqual(b.faixas_capsula(10, 5, 110, 39, raio=0), [(10, 5, 100, 34)])
 
 
 if __name__ == "__main__":

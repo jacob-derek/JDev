@@ -39,6 +39,14 @@ fi
 # Fica na raiz do X (não é janela). O JDesk cobre o monitor primário, então na prática
 # o wallpaper aparece nos outros monitores.
 DIR_WP=${XDG_CONFIG_HOME:-$HOME/.config}/jdev
+TEMA=$(cat "$DIR_WP/theme" 2>/dev/null | tr -d ' \t\r\n')
+case "$TEMA" in
+    tokyo|tokyo-night|tn) TEMA=tokyonight ;;
+    gruv|gruvbox-dark) TEMA=gruvbox ;;
+    hipo|'hipopot(o)') TEMA=hipopoto ;;
+    light|claro|plan9|papel) TEMA=acme ;;
+    preto|black|void-black) TEMA=void ;;
+esac
 
 achar_imagem() {   # achar_imagem NOME -> imprime DIR_WP/NOME.ext (png, jpg, jpeg ou webp) se existir
     for ext in png jpg jpeg webp PNG JPG JPEG WEBP; do
@@ -52,8 +60,13 @@ achar_imagem() {   # achar_imagem NOME -> imprime DIR_WP/NOME.ext (png, jpg, jpe
 
 WP_UNICO=${JWM_WALLPAPER:-}
 case "$WP_UNICO" in "~/"*) WP_UNICO=$HOME/${WP_UNICO#"~/"} ;; esac   # "~" entre aspas não expande
-WP_H=$(achar_imagem horizontal || achar_imagem wallpaper || true)
-WP_V=$(achar_imagem vertical || true)
+if [ -n "$TEMA" ] && [ "$TEMA" != carbon ]; then
+    WP_H=$(achar_imagem "horizontal_$TEMA" || achar_imagem horizontal || achar_imagem wallpaper || true)
+    WP_V=$(achar_imagem "vertical_$TEMA" || achar_imagem vertical || true)
+else
+    WP_H=$(achar_imagem horizontal || achar_imagem wallpaper || true)
+    WP_V=$(achar_imagem vertical || true)
+fi
 if [ -z "$WP_H" ] && [ -z "$WP_V" ]; then                       # última chance: qualquer imagem da pasta
     for ext in png jpg jpeg webp PNG JPG JPEG WEBP; do
         for cand in "$DIR_WP"/*.$ext; do
@@ -126,7 +139,16 @@ EOF
     fi
 }
 
-if [ -z "$WP_UNICO" ] && [ -z "$WP_H" ]; then
+if [ -z "$WP_UNICO" ] && [ "$TEMA" = carbon ]; then
+    # Carbon não tem wallpaper: só o fundo cinza do tema.
+    if command -v xsetroot >/dev/null 2>&1; then
+        tentar xsetroot -solid '#151515' || true
+    elif command -v hsetroot >/dev/null 2>&1; then
+        tentar hsetroot -solid '#151515' || true
+    else
+        logar "carbon: falta xsetroot/hsetroot para o fundo cinza sólido"
+    fi
+elif [ -z "$WP_UNICO" ] && [ -z "$WP_H" ]; then
     logar "nenhuma imagem (procurei em $DIR_WP: horizontal.* e vertical.*)"
 elif [ -n "$WP_UNICO" ] && [ ! -f "$WP_UNICO" ]; then
     logar "arquivo não existe: $WP_UNICO"

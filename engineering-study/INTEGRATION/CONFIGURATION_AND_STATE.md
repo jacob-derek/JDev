@@ -82,7 +82,7 @@ JWM, JRun, JFiles recents, JCode cursor settings, JScreens config, JToast state,
 
 ## Practical configuration workflow
 
-- To select a stable theme: `python3 jcore/jtheme.py set gruvbox`; this writes the XDG config theme file and applies on next process/session startup. A process-level `JTHEME=dawn` takes precedence.
+- To select a stable theme: `python3 jcore/jtheme.py set gruvbox`; this writes the XDG config theme file and applies on next process/session startup. A process-level `JTHEME=acme` takes precedence.
 - To choose a font: set `JFONT` for a temporary override or save a family name in the config `jdev/font` file. JTerm/JBar/JRun select only fonts installed in their Tk font list.
 - To configure monitors: use JScreens to save a layout, then `jwm-layout` applies it at startup and hotplug. Set `JSCREENS_CONFIG` if managing a non-default config file.
 - To troubleshoot a stale bar or notification count: compare the JSON PID with a live process, then inspect which `$XDG_CACHE_HOME` each app inherited.

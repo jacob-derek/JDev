@@ -1358,7 +1358,7 @@ def main(argv=None) -> int:
     ap.add_argument("arquivo", nargs="?", help="sprite .json/.py (criado ao salvar se não existir)")
     ap.add_argument("-s", "--tamanho", type=_tamanho_arg, help="LxA, ex: 16x16")
     ap.add_argument("--paleta", choices=list(PALETAS), default="pico8")
-    ap.add_argument("--tema", help="tema do jtheme (ex: gruvbox, dawn, glitch)")
+    ap.add_argument("--tema", help="tema do jtheme (ex: gruvbox, acme)")
     args = ap.parse_args(argv)
     try:
         aplicar_tema(args.tema)

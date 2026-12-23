@@ -51,6 +51,12 @@ if [ -z "$DISPLAY_ID" ]; then
     echo "JWM: nenhum display livre entre :0 e :9 (há um X travado? veja /tmp/.X11-unix)." >&2
     exit 1
 fi
+# O TPC lê o raio dos cantos do tema atual; TPC_RAIO definido pelo usuário continua vencendo.
+if [ -z "${TPC_RAIO:-}" ]; then
+    TPC_RAIO=$(PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import jcore.jtheme as t; print(t.CORNER_R)' 2>/dev/null || printf '25')
+    export TPC_RAIO
+fi
+
 # Sem `exec`: quando a sessão acaba, o controle volta pra cá, no tty. A saída
 # do Xorg/xinit vai pro log (não polui o tty) e a despedida limpa a tela.
 CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}

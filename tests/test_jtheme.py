@@ -58,7 +58,24 @@ class TestDados(unittest.TestCase):
 
     def test_temas_claros(self):
         claros = [n for n, t in jtheme.THEMES.items() if t["light"]]
-        self.assertEqual(claros, ["dawn", "doce", "acme"])
+        self.assertEqual(claros, ["acme"])
+
+    def test_geometria_de_cada_tema(self):
+        esperado = {
+            "tokyonight": (2, 14, 10, 12, 46, 34),
+            "void": (1, 10, 14, 16, 48, 32),
+            "ashes": (2, 8, 8, 10, 44, 34),
+            "hipopoto": (3, 6, 6, 8, 46, 36),
+            "gruvbox": (2, 12, 10, 12, 46, 34),
+            "carbon": (1, 0, 4, 4, 36, 28),
+            "acme": (1, 0, 4, 4, 40, 30),
+        }
+        for nome, medidas in esperado.items():
+            g = jtheme.THEMES[nome]["geometria"]
+            self.assertEqual((g["borda"], g["canto"], g["gap"], g["tela"], g["barra"], g["pilula"]), medidas, nome)
+        self.assertFalse(jtheme.THEMES["carbon"]["geometria"]["wallpaper"])
+        self.assertEqual(jtheme.THEMES["acme"]["geometria"]["relogio"], "direita")
+        self.assertEqual([p for p in jtheme.validar() if p[0] == "ERRO"], [])
 
 
 class TestEscolha(unittest.TestCase):
@@ -106,10 +123,17 @@ class TestEscolha(unittest.TestCase):
         m = recarregar(JTHEME="gruvbox")
         self.assertEqual(m.PANE_BG, m.THEMES["gruvbox"]["bg"])
         self.assertFalse(m.LIGHT)
-        self.assertTrue(recarregar(JTHEME="dawn").LIGHT)
+        self.assertTrue(recarregar(JTHEME="acme").LIGHT)
+
+    def test_constantes_de_geometria_seguem_o_tema(self):
+        m = recarregar(JTHEME="void")
+        self.assertEqual((m.BORDER_W, m.CORNER_R, m.GAP, m.OUTER_GAP, m.BAR_H, m.PILL_H), (1, 10, 14, 16, 48, 32))
+        self.assertEqual((m.BAR_PAD, m.BAR_GAP, m.BAR_CLOCK, m.BAR_RIGHT), (16, 12, "centro", "minima"))
+        m = recarregar(JTHEME="carbon")
+        self.assertEqual((m.BORDER_W, m.CORNER_R, m.BAR_CLOCK, m.THEME_WALLPAPER), (1, 0, "direita", False))
 
     def test_estilos_sao_dicionarios_de_strings(self):
-        m = recarregar(JTHEME="dawn")
+        m = recarregar(JTHEME="acme")
         for fn in (m.estilo_jcode, m.estilo_jcode_idle, m.estilo_jfiles, m.estilo_jshell):
             d = fn()
             self.assertTrue(d)
@@ -138,8 +162,8 @@ class TestLinhaDeComando(unittest.TestCase):
         self.assertFalse((Path(self.cfg) / "jdev" / "theme").exists())
 
     def test_list_marca_o_ativo(self):
-        r = self.rodar("list", JTHEME="dawn")
-        self.assertRegex(r.stdout, r"\* dawn")
+        r = self.rodar("list", JTHEME="acme")
+        self.assertRegex(r.stdout, r"\* acme")
 
     def test_show_roda(self):
         self.assertEqual(self.rodar("show").returncode, 0)

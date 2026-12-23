@@ -2,7 +2,7 @@
 """
 jtheme - temas e medidas compartilhados pelo JDev (JWM, JBar, JTerm, JDesk, JCode, JRun).
 
-Temas:  tokyonight (padrão) · void (preto) · ashes · around_the_fur · hipopoto · gruvbox · carbon · dawn (claro)
+Temas:  tokyonight (padrão) · void (preto) · ashes · hipopoto · gruvbox · carbon · acme (claro)
 
 Escolha do tema, em ordem:
     1. variável de ambiente  JTHEME=gruvbox
@@ -29,6 +29,7 @@ from pathlib import Path
 # ══════════════════════════════════════════════════════════════════════════════
 THEMES: dict[str, dict] = {
     "tokyonight": dict(
+        geometria=dict(borda=2, canto=14, gap=10, tela=12, barra=46, pilula=34, fonte=12, pad=14, modulo_gap=8, relogio="centro", direita="completa", wallpaper=True),
         label="Tokyo Night", light=False,
         bg_deep="#13141c", bg="#1a1b26", bg_alt="#1f2335", bg_hover="#2a2f45",
         line="#292e42", line2="#3b4261", select="#33467c",
@@ -42,6 +43,7 @@ THEMES: dict[str, dict] = {
     ),
     # Preto de verdade (o "terminal escuro" que deixa o texto colorido saltar): fundo quase #000, cores vivas.
     "void": dict(
+        geometria=dict(borda=1, canto=10, gap=14, tela=16, barra=48, pilula=32, fonte=12, pad=16, modulo_gap=12, relogio="centro", direita="minima", wallpaper=True),
         label="Void (preto)", light=False,
         bg_deep="#000000", bg="#0a0a0a", bg_alt="#141414", bg_hover="#212121",
         line="#1c1c1c", line2="#333333", select="#243049",
@@ -54,6 +56,7 @@ THEMES: dict[str, dict] = {
         ansi_black="#000000", ansi_brightblack="#808080", ansi_white="#cccccc", ansi_brightwhite="#f2f2f2",
     ),
     "ashes": dict(
+        geometria=dict(borda=2, canto=8, gap=8, tela=10, barra=44, pilula=34, fonte=12, pad=12, modulo_gap=8, relogio="centro", direita="completa", wallpaper=True),
         label="Ashes of the Wake", light=False,
         bg_deep="#101713", bg="#18231e", bg_alt="#22332b", bg_hover="#304338",
         line="#2c4035", line2="#49604c", select="#6a4932",
@@ -66,22 +69,9 @@ THEMES: dict[str, dict] = {
         ansi_black="#151914", ansi_brightblack="#71806c", ansi_white="#d8c6a0", ansi_brightwhite="#f0dfb5",
     ),
 
-    # Deftones — Around the Fur: azul frio, carvão e tons quentes de pele.
-    "around_the_fur": dict(
-        label="Around the Fur", light=False,
-        bg_deep="#090d13", bg="#111923", bg_alt="#1b2835", bg_hover="#293746",
-        line="#263746", line2="#40566a", select="#3d5368",
-        fg="#c5cbd0", fg_bright="#e8e3dc", fg_soft="#aab6c1", dim="#718292", comment="#687887", ln="#4b5d6d",
-        secondary="#9aa8b3",
-        on_bright="#10151b", on_accent="#10151b", focus="#d58b79", border="#596a78",
-        red="#d97870", green="#9eaa91", yellow="#d6b58b", orange="#d99573",
-        blue="#789bb8", cyan="#8db5c8", cyan2="#b0cbd5", purple="#a99ab8",
-        border_idle="#263746", header_idle="#9aa8b3", header_focus="#10151b",
-        ansi_black="#10151b", ansi_brightblack="#718292", ansi_white="#c5cbd0", ansi_brightwhite="#e8e3dc",
-    ),
-
     # Capa escura de pintura e papel envelhecido: preto, vinho e vermelho queimado.
     "hipopoto": dict(
+        geometria=dict(borda=3, canto=6, gap=6, tela=8, barra=46, pilula=36, fonte=13, pad=12, modulo_gap=6, relogio="centro", direita="completa", wallpaper=True),
         label="Hipopoto", light=False,
         bg_deep="#090808", bg="#141111", bg_alt="#211918", bg_hover="#302321",
         line="#382725", line2="#59403a", select="#63312d",
@@ -94,6 +84,7 @@ THEMES: dict[str, dict] = {
         ansi_black="#100b0b", ansi_brightblack="#78645e", ansi_white="#c9b8a7", ansi_brightwhite="#ead9c6",
     ),
     "gruvbox": dict(
+        geometria=dict(borda=2, canto=12, gap=10, tela=12, barra=46, pilula=34, fonte=12, pad=14, modulo_gap=10, relogio="centro", direita="completa", wallpaper=True),
         label="Gruvbox Dark", light=False,
         bg_deep="#1d2021", bg="#282828", bg_alt="#3c3836", bg_hover="#504945",
         line="#3c3836", line2="#504945", select="#504945",
@@ -107,6 +98,7 @@ THEMES: dict[str, dict] = {
     ),
     # Cinza puro: apenas preto, cinza e branco.
     "carbon": dict(
+        geometria=dict(borda=1, canto=0, gap=4, tela=4, barra=36, pilula=28, fonte=11, pad=10, modulo_gap=4, relogio="direita", direita="minima", wallpaper=False),
         label="Carbon", light=False,
         bg_deep="#0d0d0d", bg="#151515", bg_alt="#1f1f1f", bg_hover="#2a2a2a",
         line="#242424", line2="#3a3a3a", select="#333333",
@@ -118,37 +110,11 @@ THEMES: dict[str, dict] = {
         border_idle="#242424", header_idle="#9a9a9a", header_focus="#0d0d0d",
         ansi_black="#101010", ansi_brightblack="#828282", ansi_white="#c8c8c8", ansi_brightwhite="#f0f0f0",
     ),
-    # Claro de papel quente (inspirado no Rosé Pine Dawn): fundo creme, texto roxo-acinzentado de
-    # contraste médio e acentos dessaturados. Nada de branco puro, que é o que cansa a vista.
-    "dawn": dict(
-        label="Dawn (claro)", light=True,
-        bg_deep="#ebe1d6", bg="#faf4ed", bg_alt="#fffaf3", bg_hover="#f2e9e1",
-        line="#dfdad9", line2="#cecacd", select="#e4d9e8",
-        fg="#575279", fg_bright="#464261", fg_soft="#6e6a86", dim="#8a85a0", comment="#8a85a0", ln="#b9b4c2",
-        secondary="#6e6a86",
-        on_bright="#26233a", on_accent="#faf4ed", focus="#a8506a", border="#cecacd",
-        red="#b4637a", green="#5a9a78", yellow="#b8791f", orange="#d7827e",
-        blue="#286983", cyan="#56949f", cyan2="#56949f", purple="#907aa9",
-        border_idle="#dfdad9", header_idle="#797593", header_focus="#faf4ed",
-        ansi_black="#575279", ansi_brightblack="#9893a5", ansi_white="#797593", ansi_brightwhite="#464261",
-    ),
-    # Rosa de algodão-doce, pêssego e menta: tons suaves no fundo, acentos escuros para manter leitura.
-    "doce": dict(
-        label="Doce (claro)", light=True,
-        bg_deep="#f0e3e2", bg="#fff8f5", bg_alt="#fffdf9", bg_hover="#f8ece8",
-        line="#ead8d7", line2="#d8c1c4", select="#f0dce7",
-        fg="#514352", fg_bright="#403343", fg_soft="#6e5a70", dim="#89758a", comment="#806d80", ln="#b9a6b7",
-        secondary="#715e73",
-        on_bright="#382c3d", on_accent="#fff8f5", focus="#a64f70", border="#cfb5c4",
-        red="#b34e61", green="#6e9d78", yellow="#946314", orange="#b45d43",
-        blue="#416e91", cyan="#397887", cyan2="#3c7985", purple="#805a8b",
-        border_idle="#ead8d7", header_idle="#715e73", header_focus="#fff8f5",
-        ansi_black="#514352", ansi_brightblack="#89758a", ansi_white="#715e73", ansi_brightwhite="#403343",
-    ),
     # Plan 9 / acme lavado: papel amarelo pálido, tag azul pálida, tinta preta e quase nada.
     # Vermelho só para executar/foco; verde só para referência. A forma também muda (estilo papel):
     # sem pílula, sem sombra, sem canto arredondado, gap mínimo e barra como linha de tag.
     "acme": dict(
+        geometria=dict(borda=1, canto=0, gap=4, tela=4, barra=40, pilula=30, fonte=12, pad=10, modulo_gap=4, relogio="direita", direita="completa", wallpaper=True),
         label="Acme (papel)", light=True, estilo="papel",
         bg_deep="#f4f1dc", bg="#ffffea", bg_alt="#eaffff", bg_hover="#eeee9e",
         line="#d8d8b8", line2="#99994c", select="#eeee9e",
@@ -165,10 +131,8 @@ THEMES: dict[str, dict] = {
 ALIASES = {
     "tokyo": "tokyonight", "tokyo-night": "tokyonight", "tn": "tokyonight",
     "gruvbox-dark": "gruvbox", "gruv": "gruvbox",
-    "around-the-fur": "around_the_fur", "atf": "around_the_fur",
     "hipopot(o)": "hipopoto", "hipo": "hipopoto",
-    "light": "dawn", "claro": "dawn", "rosepine-dawn": "dawn",
-    "fofinho": "doce", "doce-claro": "doce", "plan9": "acme", "papel": "acme",
+    "light": "acme", "claro": "acme", "plan9": "acme", "papel": "acme",
 }
 ALIASES.update({"preto": "void", "black": "void", "void-black": "void"})
 PADRAO = "tokyonight"
@@ -299,14 +263,24 @@ COLOR_NAMES = {
 ESTILO = T.get("estilo", "pilula")
 PAPEL = ESTILO == "papel"
 
-# medidas (px)
-GAP = 8      # respiro das janelas igual em todos os temas
+# Geometria do tema: o tema não troca só a cor, troca o corpo do ambiente.
+# JBAR_FONT continua vencendo a fonte do tema para quem precisa travar a legibilidade.
+GEOMETRIA = dict(T.get("geometria") or {})
+BORDER_W = int(GEOMETRIA.get("borda", 2))          # grossura da borda das janelas
+CORNER_R = int(GEOMETRIA.get("canto", 14))         # raio dos cantos (JBar e TPC)
+GAP = int(GEOMETRIA.get("gap", 8))                 # espaço entre janelas
+OUTER_GAP = int(GEOMETRIA.get("tela", GAP))        # espaço entre o mosaico e a borda do monitor
+BAR_H = int(GEOMETRIA.get("barra", 44))            # faixa reservada para a JBar
+PILL_H = int(GEOMETRIA.get("pilula", 34))          # altura das cápsulas da JBar
+BAR_PAD = int(GEOMETRIA.get("pad", 12))            # respiro dentro de cada cápsula
+BAR_GAP = int(GEOMETRIA.get("modulo_gap", 8))      # espaço entre módulos da JBar
+BAR_CLOCK = str(GEOMETRIA.get("relogio", "centro"))       # "centro" ou "direita"
+BAR_RIGHT = str(GEOMETRIA.get("direita", "completa"))     # "completa" ou "minima"
+THEME_WALLPAPER = bool(GEOMETRIA.get("wallpaper", True))  # carbon: False, só fundo cinza
 try:
-    BAR_FONT = max(8, int(os.environ.get("JBAR_FONT", "12")))   # fonte da JBar (pt); JBAR_FONT=14 aumenta tudo
-except ValueError:
-    BAR_FONT = 12
-PILL_H = round(BAR_FONT * 2.8)    # altura legível também no papel; muda a forma, não o tamanho
-BAR_H = PILL_H + 10                 # altura da faixa da barra (o JWM reserva exatamente isso embaixo)
+    BAR_FONT = max(8, int(os.environ.get("JBAR_FONT") or GEOMETRIA.get("fonte", 12)))
+except (TypeError, ValueError):
+    BAR_FONT = int(GEOMETRIA.get("fonte", 12))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -587,11 +561,11 @@ def validar(nome: str | None = None) -> list[tuple[str, str, str]]:
             continue
         for k in sorted(set(ref) - set(t)):
             saida.append(("ERRO", n, f"falta a chave '{k}'"))
-        for k in sorted(set(t) - set(ref) - {"float", "estilo"}):
+        for k in sorted(set(t) - set(ref) - {"float", "estilo", "geometria"}):
             saida.append(("ERRO", n, f"chave desconhecida '{k}' (erro de digitacao?)"))
         invalido = False
         for k, v in t.items():
-            if k in ("label", "light", "estilo") or k not in ref:
+            if k in ("label", "light", "estilo", "geometria") or k not in ref:
                 continue
             if not isinstance(v, str) or not _HEX.match(v):
                 invalido = True
@@ -601,6 +575,21 @@ def validar(nome: str | None = None) -> list[tuple[str, str, str]]:
                 elif isinstance(v, str) and re.fullmatch(r"#?[0-9a-fA-F]{3}", v):
                     dica = " (3 digitos nao valem: usar 6, ex.: #aabbcc)"
                 saida.append(("ERRO", n, f"{k} = {v!r} nao e uma cor valida{dica}"))
+        geo = t.get("geometria")
+        if not isinstance(geo, dict):
+            saida.append(("ERRO", n, "falta a geometria do tema"))
+        else:
+            for k in ("borda", "canto", "gap", "tela", "barra", "pilula", "fonte", "pad", "modulo_gap"):
+                if not isinstance(geo.get(k), int) or geo[k] < 0:
+                    saida.append(("ERRO", n, f"geometria.{k} precisa ser inteiro >= 0"))
+            if isinstance(geo.get("barra"), int) and isinstance(geo.get("pilula"), int) and geo["pilula"] > geo["barra"]:
+                saida.append(("ERRO", n, "geometria.pilula não pode passar de geometria.barra"))
+            if geo.get("relogio") not in ("centro", "direita"):
+                saida.append(("ERRO", n, "geometria.relogio precisa ser 'centro' ou 'direita'"))
+            if geo.get("direita") not in ("completa", "minima"):
+                saida.append(("ERRO", n, "geometria.direita precisa ser 'completa' ou 'minima'"))
+            if not isinstance(geo.get("wallpaper"), bool):
+                saida.append(("ERRO", n, "geometria.wallpaper precisa ser True ou False"))
         if invalido:
             continue
         for a, b, minimo, rotulo in _CONTRASTES_ERRO:

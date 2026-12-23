@@ -37,10 +37,13 @@ IS_MAC = sys.platform == "darwin"
 
 # Paleta e medidas vêm do jtheme (uma única fonte para JWM, JBar, JTerm e JDesk)
 try:  # opcional: sem o jtheme.py ao lado vale o Tokyo Night embutido
-    from jcore.jtheme import (BAR_H, DARK, DESK_BG, DIM, ESTILO, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
+    from jcore.jtheme import (BAR_CLOCK, BAR_GAP, BAR_H, BAR_PAD, BAR_RIGHT, CORNER_R, DARK, DESK_BG, DIM,
+                        ESTILO, FG, FOCUS, GAP, GREEN, BLUE, CYAN, RED, YELLOW, LINE,
                         MODE, ON_ACCENT, PAPEL, PILL_BG, PILL_H, PILL_HOVER)
 except ImportError:
     BAR_H, PILL_H, GAP = 44, 34, 8
+    BAR_PAD, BAR_GAP, CORNER_R = 12, 8, 14
+    BAR_CLOCK, BAR_RIGHT = "centro", "completa"
     ESTILO, PAPEL = "pilula", False
     DESK_BG, PILL_BG, PILL_HOVER, LINE = "#13141c", "#1f2335", "#2a2f45", "#292e42"
     FG, DIM, DARK, ON_ACCENT = "#a9b1d6", "#565f89", "#16161e", "#fbe9ef"
@@ -68,12 +71,14 @@ BAR_BG = DESK_BG   # o "vazio" entre as pílulas tem a cor do fundo do JDesk: pa
 HOVER = PILL_HOVER
 
 _CORES_TEMA = ("DESK_BG", "PILL_BG", "PILL_HOVER", "LINE", "FG", "DIM", "DARK", "ON_ACCENT", "FOCUS", "MODE",
-               "GREEN", "BLUE", "CYAN", "RED", "YELLOW", "ESTILO", "PAPEL")
+               "GREEN", "BLUE", "CYAN", "RED", "YELLOW", "ESTILO", "PAPEL",
+               "BAR_PAD", "BAR_GAP", "CORNER_R", "BAR_CLOCK", "BAR_RIGHT")
 
 
 def recarregar_paleta() -> bool:
     """Relê o jtheme e atualiza as cores deste módulo e do jpopup (painel central). Devolve True se
-    alguma cor mudou. A forma (papel/pílula) acompanha; medidas de sessão (BAR_H, GAP) valem no próximo início."""
+    alguma cor mudou. Forma, respiro e posição dos módulos acompanham; faixa reservada, altura da
+    pílula, fonte e gap das janelas valem no próximo início da sessão."""
     global BAR_BG, HOVER
     try:
         import importlib
@@ -593,11 +598,11 @@ def largura_esquerda(ws_w, n_icones, icone_w):
     return ws_w + n_icones * icone_w + (0 if ws_w else 8)
 
 
-def orcamento_barra(W, gap, cw, direita_ini, ws_w, modos_w, icone_w, n_icones):
-    """Divide o espaço da barra. O relógio manda: fica no centro e só desliza para a esquerda se a
-    direita apertar. A esquerda cede: primeiro somem ícones, depois as pílulas de modo; os
-    workspaces ficam sempre. Devolve (x do relógio, ícones que cabem, modos que cabem)."""
-    cx = max(gap, min((W - cw) // 2, direita_ini - gap - cw))
+def orcamento_barra(W, gap, cw, direita_ini, ws_w, modos_w, icone_w, n_icones, relogio="centro"):
+    """Divide o espaço da barra. O relógio manda: no centro, ou encostado nos módulos da direita
+    nos temas secos (carbon/acme). A esquerda cede: primeiro somem ícones, depois as pílulas de
+    modo; os workspaces ficam sempre. Devolve (x do relógio, ícones que cabem, modos que cabem)."""
+    cx = max(gap, direita_ini - gap - cw) if relogio == "direita" else max(gap, min((W - cw) // 2, direita_ini - gap - cw))
     livre = cx - 2 * gap
     usado, n_mod = ws_w, 0
     for w in modos_w:
@@ -611,17 +616,19 @@ def orcamento_barra(W, gap, cw, direita_ini, ws_w, modos_w, icone_w, n_icones):
     return cx, n, n_mod
 
 
-def faixas_capsula(x1, y1, x2, y2):
-    """Cápsula como linhas de 1 px (x, y, largura, altura), para a extensão SHAPE."""
+def faixas_capsula(x1, y1, x2, y2, raio=None):
+    """Retângulo arredondado como linhas de 1 px, para a extensão SHAPE."""
     x1, y1, x2, y2 = (int(round(v)) for v in (x1, y1, x2, y2))
-    h = y2 - y1
-    r = h / 2
+    w, h = x2 - x1, y2 - y1
+    r = min(CORNER_R if raio is None else raio, w / 2, h / 2)
+    if r <= 0:
+        return [(x1, y1, w, h)] if w > 0 and h > 0 else []
     saida = []
     for j in range(h):
-        dy = abs(j + 0.5 - r)
-        inset = int(r - math.sqrt(max(0.0, r * r - dy * dy)))
-        if x2 - x1 - 2 * inset > 0:
-            saida.append((x1 + inset, y1 + j, x2 - x1 - 2 * inset, 1))
+        dy = min(j + 0.5, h - j - 0.5)
+        inset = 0 if dy >= r else int(r - math.sqrt(max(0.0, r * r - (r - dy) ** 2)))
+        if w - 2 * inset > 0:
+            saida.append((x1 + inset, y1 + j, w - 2 * inset, 1))
     return saida
 
 
@@ -690,7 +697,7 @@ class StatusBar(tk.Canvas):
     HEIGHT = BAR_H
     COMPACT_W = 1100  # abaixo disso (ex.: monitor em pé) somem NET, data e título
     TAB_W = round(BAR_FONT * 2.6)
-    PAD = round(BAR_FONT * 0.9)
+    PAD = BAR_PAD
 
     def __init__(self, parent, n_ws, on_select, on_visibilidade=None, on_estado=None, solo=False,
                  pid_esperado=None):
@@ -927,12 +934,12 @@ class StatusBar(tk.Canvas):
         return sum(bold.measure(t) if b else regular.measure(t) for t, _c, b in segs)
 
     def _capsula(self, x1, x2, y1, y2, cor):
-        if PAPEL:
-            # Acme lavado: nada de cápsula. Retângulo seco de tag, borda fina e papel por baixo.
-            self.create_rectangle(x1, y1, x2, y2, fill=cor, outline=LINE, width=1)
+        r = min(CORNER_R, (x2 - x1) / 2, (y2 - y1) / 2)
+        if PAPEL or r <= 0:
+            # Acme/carbon: retângulo seco, sem fingir pílula.
+            self.create_rectangle(x1, y1, x2, y2, fill=cor, outline=LINE if PAPEL else "", width=1)
             self._formas.append((x1, y1, x2, y2))
             return
-        r = (y2 - y1) / 2
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
         self.create_polygon(pts, smooth=True, fill=cor, outline="")
@@ -948,11 +955,11 @@ class StatusBar(tk.Canvas):
 
     def _pilula(self, x, y1, y2, segs, bg=None, nome=None, dado=None, hover_bg=None):
         bg = PILL_BG if bg is None else bg      # lido na hora: a cor muda quando o tema muda
-        w = self._medir(segs) + 2 * self.PAD
+        w = self._medir(segs) + 2 * BAR_PAD
         if nome:
             self._hits.append((x, x + w, nome, dado))
         self._capsula(x, x + w, y1, y2, hover_bg if (hover_bg and self._hover == (nome, dado)) else bg)
-        self._texto(x + self.PAD, (y1 + y2) / 2, segs)
+        self._texto(x + BAR_PAD, (y1 + y2) / 2, segs)
         return w
 
     def _elidir(self, texto, largura):
@@ -984,6 +991,8 @@ class StatusBar(tk.Canvas):
         right = [("vol", vseg)]
         # RAM, CPU e teclado moraram aqui; agora vivem no painel central (a barra fica limpa)
         play = d.get("play")
+        if BAR_RIGHT == "minima":
+            play = None
         if play and W >= 1400:   # só com espaço de sobra: o relógio nunca é espremido
             texto_faixa, tocando = play
             right.insert(0, ("play", [(equalizador(time.monotonic()) if tocando else "‖ ", GREEN if tocando else DIM, False),
@@ -997,9 +1006,9 @@ class StatusBar(tk.Canvas):
             self.gato_no_dock = self.com_dock and jipc.travado("jdock-gato")
         # Cabe tudo? Senão somem as métricas menos importantes (workspaces e relógio ficam sempre).
         wsw = 0 if self.com_dock else self.n_ws * self.TAB_W + 8
-        cw = self._medir(clock, clock=True) + 2 * self.PAD
-        livre = W - 2 * GAP - (wsw + GAP if wsw else 0) - (cw + GAP)
-        manter = escolher_direita({k: self._medir(sg) + 2 * self.PAD + GAP for k, sg in right}, livre)
+        cw = self._medir(clock, clock=True) + 2 * BAR_PAD
+        livre = W - 2 * BAR_GAP - (wsw + BAR_GAP if wsw else 0) - (cw + BAR_GAP)
+        manter = escolher_direita({k: self._medir(sg) + 2 * BAR_PAD + BAR_GAP for k, sg in right}, livre)
         right = [(k, sg) for k, sg in right if k in manter]
         modo_wm = est.get("mode")
         split = est.get("split")
@@ -1028,12 +1037,12 @@ class StatusBar(tk.Canvas):
         if split:
             modos.append(([("split ", DIM, False), (split, YELLOW, True)], None))
         lista = janelas or []
-        soma = sum(self._medir(sg) + 2 * self.PAD for _k, sg in right)
-        direita_ini = W - GAP - soma - (len(right) - 1) * GAP if right else W
-        cx, n_ic, n_mod = orcamento_barra(W, GAP, cw, direita_ini, wsw,
-                                          [self._medir(s) + 2 * self.PAD for s, _b in modos],
-                                          self.ICON_W, len(lista))
-        x = GAP
+        soma = sum(self._medir(sg) + 2 * BAR_PAD for _k, sg in right)
+        direita_ini = W - BAR_GAP - soma - (len(right) - 1) * BAR_GAP if right else W
+        cx, n_ic, n_mod = orcamento_barra(W, BAR_GAP, cw, direita_ini, wsw,
+                                          [self._medir(s) + 2 * BAR_PAD for s, _b in modos],
+                                          self.ICON_W, len(lista), relogio=BAR_CLOCK)
+        x = BAR_GAP
         pw = largura_esquerda(wsw, n_ic, self.ICON_W)
         if pw:
             self._capsula(x, x + pw, y1, y2, PILL_BG)
@@ -1059,47 +1068,47 @@ class StatusBar(tk.Canvas):
                 if ativa:
                     self.create_rectangle(ix + 7, y2 - 6, ix + self.ICON_W - 7, y2 - 4, fill=FOCUS, outline="")
                 self._hits.append((ix, ix + self.ICON_W, "app", wid))
-            x += pw + GAP
+            x += pw + BAR_GAP
         for segs, bg in modos[:n_mod]:
-            x += self._pilula(x, y1, y2, segs, bg=bg) + GAP
+            x += self._pilula(x, y1, y2, segs, bg=bg) + BAR_GAP
         esquerda_fim = x
 
         # ── direita: métricas, da ponta para dentro ──
-        x = W - GAP
+        x = W - BAR_GAP
         for key, segs in reversed(right):
-            w = self._medir(segs) + 2 * self.PAD
+            w = self._medir(segs) + 2 * BAR_PAD
             x -= w
             self._hits.append((x, x + w, key, None))
             if key == "notif":
                 quente = self._hover == ("notif", None) and sino_bg == PILL_BG
                 aberto = self.painel is not None and sino_bg == PILL_BG
                 self._capsula(x, x + w, y1, y2, PILL_HOVER if (quente or aberto) else sino_bg)
-                self._texto(x + self.PAD, cy, segs)
-                self._sino(x + self.PAD, y1, y2, sino_cor if not aberto else FG, sino_dnd)
-                x -= GAP
+                self._texto(x + BAR_PAD, cy, segs)
+                self._sino(x + BAR_PAD, y1, y2, sino_cor if not aberto else FG, sino_dnd)
+                x -= BAR_GAP
                 continue
             self._capsula(x, x + w, y1, y2, PILL_HOVER if (key in ("vol", "play") and self._hover == (key, None)) else PILL_BG)
-            self._texto(x + self.PAD, cy, segs)
-            x -= GAP
-        direita_ini = x + GAP
+            self._texto(x + BAR_PAD, cy, segs)
+            x -= BAR_GAP
+        direita_ini = x + BAR_GAP
 
-        # ── centro: relógio (nunca espremido: a esquerda é que cede) ──
+        # ── relógio: centro ou direita, conforme o tema ──
         self._hits.append((cx, cx + cw, "clock", None))
         self._capsula(cx, cx + cw, y1, y2, PILL_HOVER if self._hover == ("clock", None) else PILL_BG)
-        self._texto(cx + self.PAD, cy, clock, clock=True)
+        self._texto(cx + BAR_PAD, cy, clock, clock=True)
         relogio_ini = cx
 
         # ── sem python-xlib (janelas None): título da janela ativa entre os modos e o relógio ──
         if titulo:
-            disp = relogio_ini - GAP - esquerda_fim - 2 * self.PAD
+            disp = relogio_ini - BAR_GAP - esquerda_fim - 2 * BAR_PAD
             txt = self._elidir(titulo, disp)
             if txt and disp > 40:
-                esquerda_fim += self._pilula(esquerda_fim, y1, y2, [(txt, FG, False)]) + GAP
+                esquerda_fim += self._pilula(esquerda_fim, y1, y2, [(txt, FG, False)]) + BAR_GAP
 
         # ── espaço vazio (para a gata): antes e depois do relógio; fica com o maior ──
-        vazios = [(esquerda_fim + GAP, relogio_ini - GAP)]
+        vazios = [(esquerda_fim + BAR_GAP, relogio_ini - BAR_GAP)]
         if relogio_ini != direita_ini:
-            vazios.append((relogio_ini + cw + GAP, direita_ini - GAP))
+            vazios.append((relogio_ini + cw + BAR_GAP, direita_ini - BAR_GAP))
         melhor = max(vazios, key=lambda v: v[1] - v[0])
         self._livre = melhor if melhor[1] - melhor[0] > 0 else None
         self._desenhar_gato()
