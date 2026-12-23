@@ -179,5 +179,14 @@ class TestRegistroDuplicado(unittest.TestCase):
         self.assertEqual(len({f.nome for f in JShell.FERRAMENTAS}), len(JShell.FERRAMENTAS))
 
 
+class TestPaletaTty(unittest.TestCase):
+    def test_tema_claro_usa_tinta_na_cor_normal(self):
+        from jcore.jtheme import THEMES
+        cores = JShell._paleta_tty(THEMES["acme"])
+        self.assertEqual(cores[0], THEMES["acme"]["line"].lstrip("#"))   # papel menos branco
+        self.assertEqual(cores[7], THEMES["acme"]["fg"].lstrip("#"))     # palavra normal legível
+        self.assertEqual(cores[15], THEMES["acme"]["fg_bright"].lstrip("#"))
+
+
 if __name__ == "__main__":
     unittest.main()

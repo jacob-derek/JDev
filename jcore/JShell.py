@@ -2741,13 +2741,21 @@ def tema_tty():
     aplicar_paleta_tty()
 
 
-def _paleta_tty():
+def _paleta_tty(t=None):
     """16 cores do console: seguem o jtheme (se existir); senão, a paleta fixa do ~/.bashrc."""
-    t = getattr(jtheme, "T", None)
+    if t is None:
+        t = getattr(jtheme, "T", None)
     if t:
-        cores = [t["bg_deep"], t["red"], t["green"], t["yellow"], t["blue"], t["purple"], t["cyan"],
-                 t["ansi_white"], t["ansi_brightblack"], t["red"], t["green"], t["yellow"], t["blue"],
-                 t["purple"], t["cyan2"], t["ansi_brightwhite"]]
+        if t.get("light"):
+            # Tema claro no console: papel um pouco mais escuro e tinta de verdade na cor
+            # normal (37). Sem isto, fundo e palavra normal eram quase o mesmo branco.
+            cores = [t["line"], t["red"], t["green"], t["yellow"], t["blue"], t["purple"], t["cyan"],
+                     t["fg"], t["ansi_brightblack"], t["red"], t["green"], t["yellow"], t["blue"],
+                     t["purple"], t["cyan2"], t["fg_bright"]]
+        else:
+            cores = [t["bg_deep"], t["red"], t["green"], t["yellow"], t["blue"], t["purple"], t["cyan"],
+                     t["ansi_white"], t["ansi_brightblack"], t["red"], t["green"], t["yellow"], t["blue"],
+                     t["purple"], t["cyan2"], t["ansi_brightwhite"]]
         return [c.lstrip("#") for c in cores]
     return ["121414", "fb4934", "b8bb26", "fabd2f", "83a598", "d3869b", "8ec07c", "d5c4a1",
             "928374", "fe8019", "b8bb26", "fabd2f", "83a598", "d3869b", "8ec07c", "ebdbb2"]
