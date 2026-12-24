@@ -36,6 +36,7 @@ Seleção com o mouse (guardada em linhas absolutas do histórico, então sobrev
 Códigos de saída: 0 ok, 2 flag desconhecida, 3 sem display (ou python-xlib ausente).
 """
 import codecs
+import importlib
 import hashlib
 import os
 import queue
@@ -72,9 +73,11 @@ WORD_STOP = set("()[]{}<>\"'`,;|&")   # separadores no duplo clique (além de es
 
 # ── Tema Tokyo Night ─────────────────────────────────────────────────────────
 try:  # paleta única do JDev; opcional: sem o jtheme.py ao lado vale o Tokyo Night embutido
+    from jcore import jtheme as _jtheme
     from jcore.jtheme import (ACCENTS, BLUE as _BLUE, BORDER_IDLE, DESK_BG, FG as DEFAULT_FG, HEADER_FG_FOCUS,
                         HEADER_FG_IDLE, PANE_BG as DEFAULT_BG, SELECT_BG)
 except ImportError:
+    _jtheme = None
     DEFAULT_FG, DEFAULT_BG, SELECT_BG = "#a9b1d6", "#1a1b26", "#33467c"
     DESK_BG = "#13141c"        # fundo do JDesk: aparece como o "espaço" entre os painéis
     BORDER_IDLE, _BLUE = "#292e42", "#7aa2f7"
@@ -100,6 +103,49 @@ except ImportError:
         "brightmagenta": "#bb9af7", "brightcyan": "#7dcfff", "brightwhite": "#c0caf5",
     }
 HEX_RE = re.compile(r"[0-9a-fA-F]{6}")
+
+
+def _tema_mtime():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        return os.stat(os.path.join(base, "jdev", "theme")).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _recarregar_paleta():
+    """Relê o jtheme e atualiza as constantes globais; devolve mapa cor antiga -> nova."""
+    global ACCENTS, _BLUE, BORDER_IDLE, DESK_BG, DEFAULT_FG, DEFAULT_BG, SELECT_BG
+    global HEADER_FG_FOCUS, HEADER_FG_IDLE, LIGHT, ANSI_BLACK_BG, ANSI_BLACK_FG, COLOR_NAMES, DEFAULT_KEY
+    if _jtheme is None:
+        return None
+    antigas = {**COLOR_NAMES, "__fg": DEFAULT_FG, "__bg": DEFAULT_BG, "__sel": SELECT_BG}
+    try:
+        importlib.reload(_jtheme)
+    except Exception as exc:
+        print(f"JTerm: não recarreguei o tema: {exc!r}", file=sys.stderr)
+        return None
+    ACCENTS = _jtheme.ACCENTS
+    _BLUE = _jtheme.BLUE
+    BORDER_IDLE = _jtheme.BORDER_IDLE
+    DESK_BG = _jtheme.DESK_BG
+    DEFAULT_FG = _jtheme.FG
+    DEFAULT_BG = _jtheme.PANE_BG
+    SELECT_BG = _jtheme.SELECT_BG
+    HEADER_FG_FOCUS = _jtheme.HEADER_FG_FOCUS
+    HEADER_FG_IDLE = _jtheme.HEADER_FG_IDLE
+    LIGHT = _jtheme.LIGHT
+    ANSI_BLACK_BG = _jtheme.ANSI_BLACK_BG
+    ANSI_BLACK_FG = _jtheme.ANSI_BLACK_FG
+    COLOR_NAMES = dict(_jtheme.COLOR_NAMES)
+    DEFAULT_KEY = (DEFAULT_FG, DEFAULT_BG, False, False, False, False)
+    novas = {**COLOR_NAMES, "__fg": DEFAULT_FG, "__bg": DEFAULT_BG, "__sel": SELECT_BG}
+    mapa = {}
+    for nome, cor_antiga in antigas.items():
+        cor_nova = novas.get(nome)
+        if cor_nova and cor_antiga != cor_nova:
+            mapa.setdefault(cor_antiga.lower(), cor_nova)
+    return mapa
 
 FONT_CANDIDATES = ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono",
                    "Menlo", "Liberation Mono", "Courier New"]
@@ -376,6 +422,8 @@ class PtyPane:
         self._clipboard_texto = ""
         self._imagens = OrderedDict()     # hash da sequência -> (primeiro código, grade de caracteres)
         self._proximo_ladrilho = LADRILHO_INI
+        self._tema_mtime = _tema_mtime()
+        self._tema_ultima_checagem = 0.0
         self.style_cache = {}     # (campos do Char, é_cursor) -> estilo
         self.color_cache = {}
         self.line_cache = {}      # linha da tela -> runs atualmente desenhados
@@ -714,6 +762,39 @@ class PtyPane:
 
     def send(self, text):
         self.write_queue.put(text)
+
+    # ── tema ao vivo ──
+    def checar_tema(self):
+        agora = time.monotonic()
+        if agora - self._tema_ultima_checagem < 0.25:
+            return
+        self._tema_ultima_checagem = agora
+        mtime = _tema_mtime()
+        if mtime == self._tema_mtime:
+            return
+        self._tema_mtime = mtime
+        mapa = _recarregar_paleta()
+        if mapa is None:
+            return
+        self.accent = ACCENTS.get(str(self.name).lower(), BORDER_FOCUS)
+        pintor = self.grade.p
+        pintor.fg, pintor.bg = DEFAULT_FG, DEFAULT_BG
+        pintor.sel_bg, pintor.sel_fg = SELECT_BG, DEFAULT_FG
+        pintor.branco = ((DEFAULT_FG, DEFAULT_BG, False, False, False, False), " ", None)
+        pintor._cel.clear()
+        pintor.fb.paste(DEFAULT_BG, (0, 0, pintor.larg, pintor.alt))
+        pintor.tudo = True
+        self.style_cache.clear()
+        self.color_cache.clear()
+        self.line_cache.clear()
+        if mapa:
+            def remapear(runs):
+                return [((mapa.get(k[0].lower(), k[0]), mapa.get(k[1].lower(), k[1])) + k[2:], texto)
+                        for k, texto in runs]
+            self.history = [remapear(runs) for runs in self.history]
+        self.screen.dirty.update(range(self.screen.lines))
+        self._sel_dirty = True
+        self.safe_render()
 
     # ── consumo da saída (chamado pelo Pump com um orçamento de tempo) ──
     def has_output(self):
@@ -1543,6 +1624,9 @@ class Pump:
             return
         busy = False
         try:
+            for p in list(self.get_panes()):
+                if not p.destroyed:
+                    p.checar_tema()
             ativos = [p for p in list(self.get_panes()) if not p.destroyed and p.has_output()]
             if ativos:  # painéis sem saída não custam nada
                 share = FEED_BUDGET / len(ativos)

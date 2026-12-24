@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JBrowser 0.6.2: parser, layout e desenho proprios. Rede: urllib. Janela: tkinter."""
+"""JBrowser 0.7: motor proprio (urllib + tkinter) para o local; WebKitGTK (jweb.py) para a web."""
 import html
 import re
 import sys
@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 import css
 import jsweb
+import jweb
 import jyt
 from layout import Painter
 
@@ -132,7 +133,7 @@ def load(url, data=None):
             url = index.as_uri()
     if not url.startswith(("http://", "https://", "file://")):
         raise ValueError("endereco nao suportado")
-    with urlopen(Request(url, data=data, headers={"User-Agent": "JBrowser/0.6.2"}), timeout=10) as r:
+    with urlopen(Request(url, data=data, headers={"User-Agent": "JBrowser/0.7"}), timeout=10) as r:
         charset = r.headers.get_content_charset() or "utf-8"
         final, text = r.geturl(), r.read(2_000_000).decode(charset, "replace")
     return final, markdown(text) if final.lower().endswith(".md") else text
@@ -178,7 +179,8 @@ class Cached:
 
 
 class Browser:
-    def __init__(self, win, url):
+    def __init__(self, win, url, proprio=False):
+        self.proprio = proprio
         self.win, self.url, self.tree, self.history, self.fonts = win, "", Node("root"), [], {}
         win.title("JBrowser")
         win.geometry("1200x750")
@@ -207,7 +209,8 @@ class Browser:
         if text.startswith("yt "):
             self.go("yt:" + quote(text[3:].strip()))
         elif text:
-            self.go(text if address else "https://lite.duckduckgo.com/lite/?" + urlencode({"q": text}))
+            self.go(text if address else ("https://lite.duckduckgo.com/lite/?" if self.proprio else "https://duckduckgo.com/?")
+                    + urlencode({"q": text}))
 
     def field(self, node):
         kind = node.attrs.get("type", "submit" if node.tag == "button" else "text")
@@ -290,6 +293,12 @@ class Browser:
             self.win.after_cancel(self.timers.pop("type"))
         handled = jyt.handle(url)
         try:
+            alvo = url if "://" in url or url.startswith("yt:") else jweb.normalizar(url)
+            if not handled and not self.proprio and data is None and jweb.rota(alvo) == "web":
+                erro = jweb.abrir(alvo)
+                if not erro:
+                    return
+                raise RuntimeError(erro + "\nOu abra com --proprio.")
             final, source = handled if handled else load(url, data)
         except Exception as e:
             final, source = url, f"<h1>Erro</h1><p>{html.escape(str(e))}</p>"
@@ -447,7 +456,21 @@ def find(node, tag):
     return next((f for f in (find(c, tag) for c in node.children) if f), None)
 
 
-if __name__ == "__main__":
+def main(args):
+    forcar = "proprio" if "--proprio" in args else "web" if "--web" in args else None
+    resto = [a for a in args if a not in ("--proprio", "--web")]
+    texto = " ".join(resto) or "example.com"
+    url = jweb.normalizar(texto)
+    if jweb.rota(url, forcar) == "web":
+        try:
+            jweb.main(url)
+        except jweb.FaltaDependencia as e:
+            sys.exit(f"{e}\nOu rode: jbrowser --proprio {texto}")
+        return
     window = tk.Tk()
-    Browser(window, sys.argv[1] if len(sys.argv) > 1 else "example.com")
+    Browser(window, url, proprio=forcar == "proprio")
     window.mainloop()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

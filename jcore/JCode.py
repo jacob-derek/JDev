@@ -52,8 +52,9 @@ from prompt_toolkit.layout.controls import BufferControl, UIContent, FormattedTe
 from prompt_toolkit.layout.margins import Margin
 from prompt_toolkit.layout.menus import CompletionsMenu
 from prompt_toolkit.layout.processors import Processor, Transformation
-from prompt_toolkit.lexers import Lexer, PygmentsLexer
+from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.styles import Style
+from prompt_toolkit.styles.pygments import pygments_token_to_classname
 
 try:
     from jcore import jstatus
@@ -137,7 +138,9 @@ LIMITE_ARQUIVO_BYTES = 30 * 1024 * 1024
 LIMITE_SINTAXE_CHARS = 400_000    # acima disso não roda ast.parse (segura a GIL)
 ANALISE_INICIAL_MAX_CHARS = 120_000  # acima disso a 1ª análise vai pra thread (abre sem travar)
 LIMITE_ANALISE_CHARS = 2_000_000  # acima disso nem identificadores/sumário
-LIMITE_SYNC_LEXER_LINHAS = 2000   # acima disso o realce não relê o arquivo desde o início
+LIMITE_SYNC_LEXER_LINHAS = 300    # acima disso o realce não relê o arquivo desde o início
+BLOCO_REALCE = 64                 # o realce é calculado em blocos deste tamanho (linhas)
+RECUO_MAX_REALCE = 500            # até onde voltar procurando um def/class para recomeçar o realce
 ANALISE_DEBOUNCE_BASE = 0.3       # segundos de pausa antes de analisar
 ANALISE_DEBOUNCE_MAX = 2.0
 ORCAMENTO_UNDO_CHARS = 100_000_000  # memória máxima (em caracteres) do histórico de undo
@@ -915,33 +918,71 @@ class DynamicPythonCompleter(Completer):
 
 
 class LexerAdaptativo(Lexer):
-    """Realce Pygments que não degrada em arquivos grandes e nunca derruba a tela.
+    """Realce Pygments que só calcula o trecho pedido e nunca derruba a tela.
 
-    PygmentsLexer(sync_from_start=True) reanalisa o arquivo INTEIRO desde a
-    linha 1 a cada tecla — é isso que trava arquivos grandes. Acima de
-    LIMITE_SYNC_LEXER_LINHAS usamos a sincronização por regex (começa perto da
-    linha visível). Se o Pygments falhar numa linha, ela aparece sem cor.
+    O PygmentsLexer do prompt_toolkit colore do ponto de partida até o FIM do arquivo antes de
+    devolver a primeira linha, e a rolagem pede as últimas linhas a cada tecla. Aqui o Pygments
+    é consumido só até o fim do bloco pedido. Em arquivos pequenos parte da linha 1; nos grandes,
+    do def/class mais próximo acima. Se falhar, o trecho aparece sem cor.
     """
 
+    _RE_RETOMADA = re.compile(r"[ \t]*(?:async[ \t]+def|def|class)\b")
+
     def __init__(self, classe_pygments) -> None:
-        self._completo = PygmentsLexer(classe_pygments, sync_from_start=True)
-        self._rapido = PygmentsLexer(classe_pygments, sync_from_start=False)
+        self._pygments = classe_pygments(stripnl=False, stripall=False, ensurenl=False)
+        self._python = classe_pygments.name == "Python"
+        self._classes: dict = {}
+
+    def _inicio(self, linhas, primeira: int) -> int:
+        """Linha em que o Pygments começa a ler para colorir a partir de `primeira`."""
+        if primeira + BLOCO_REALCE <= LIMITE_SYNC_LEXER_LINHAS or len(linhas) <= LIMITE_SYNC_LEXER_LINHAS:
+            return 0
+        if self._python:
+            for i in range(primeira, max(-1, primeira - RECUO_MAX_REALCE), -1):
+                if self._RE_RETOMADA.match(linhas[i]):
+                    return i
+        return max(0, primeira - BLOCO_REALCE)
+
+    def _colorir(self, linhas, primeira: int, fim: int) -> dict:
+        """{linha: fragmentos} de `primeira` até `fim` (exclusivo)."""
+        atual = self._inicio(linhas, primeira)
+        prontas: dict = {}
+        fragmentos: StyleAndTextTuples = []
+        for _, token, valor in self._pygments.get_tokens_unprocessed("\n".join(linhas[atual:])):
+            estilo = self._classes.get(token)
+            if estilo is None:
+                estilo = self._classes[token] = "class:" + pygments_token_to_classname(token)
+            for i, parte in enumerate(valor.split("\n")):
+                if i:                              # passou de linha
+                    if atual >= primeira:
+                        prontas[atual] = fragmentos
+                    atual += 1
+                    fragmentos = []
+                    if atual >= fim:
+                        return prontas
+                if parte:
+                    fragmentos.append((estilo, parte))
+        if primeira <= atual < fim:
+            prontas[atual] = fragmentos
+        return prontas
 
     def lex_document(self, document):
-        interno = self._completo if document.line_count <= LIMITE_SYNC_LEXER_LINHAS else self._rapido
-        try:
-            get_linha = interno.lex_document(document)
-        except Exception:
-            get_linha = None
         linhas = document.lines
+        prontas: dict = {}
 
         def lex(i: int) -> StyleAndTextTuples:
-            if get_linha is not None:
+            if not 0 <= i < len(linhas):
+                return []
+            if i not in prontas:
+                primeira = i - i % BLOCO_REALCE
+                fim = min(primeira + BLOCO_REALCE, len(linhas))
                 try:
-                    return get_linha(i)
+                    prontas.update(self._colorir(linhas, primeira, fim))
                 except Exception:
                     pass
-            return [("", linhas[i])] if 0 <= i < len(linhas) else []
+                for j in range(primeira, fim):
+                    prontas.setdefault(j, [("", linhas[j])])
+            return prontas[i]
 
         return lex
 

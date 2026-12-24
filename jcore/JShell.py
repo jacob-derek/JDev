@@ -150,12 +150,12 @@ class ErroArgs(Exception):
 
 def imprimir(texto):
     """Imprime texto formatado (HTML do prompt_toolkit)."""
-    print_formatted_text(HTML(texto), style=estilo_jshell)
+    print_formatted_text(HTML(texto), style=estilo_base())
 
 
 def imprimir_ft(fragmentos):
     """Imprime fragmentos (estilo, texto) sem precisar escapar nada."""
-    print_formatted_text(FormattedText(fragmentos), style=estilo_jshell)
+    print_formatted_text(FormattedText(fragmentos), style=estilo_base())
 
 
 def escrever(texto):
@@ -1449,7 +1449,7 @@ FERRAMENTAS = [
     Ferramenta("jslides", ("tools/JSlides.py",), "JSlides: apresentações"),
     Ferramenta("jgrab", ("tools/JGrab.py",), "Captura de tela"),
     Ferramenta("jbrowser", ("tools/jbrowser/jbrowser.py",), "Navegador do JDev", "grafico"),
-    Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio"),
+    Ferramenta("jrelogio", ("tools/jrelogio.py",), "Relógio", texto=("-h", "--help", "--terminal", "--tty")),
     Ferramenta("jsprites", ("tools/JSprites.py",), "Editor de sprites no terminal", "terminal",
                opcoes=("-h", "--help", "-s", "--tamanho", "--paleta", "--tema"),
                valores=(("--paleta", ("pico8", "gameboy")), ("--tema", "temas"),
@@ -2786,6 +2786,39 @@ def iniciar_motor():
     return motor
 
 
+def _em_tty():
+    try:
+        return os.name == "posix" and os.isatty(1) and os.ttyname(1).startswith("/dev/tty")
+    except OSError:
+        return False
+
+
+def estilo_tty_acme():
+    """No console real, o acme ganha tinta escura atrás do texto comum para não sumir no papel."""
+    t = getattr(jtheme, "T", None) or {}
+    if not (_em_tty() and t.get("light")):
+        return Style.from_dict({})
+    papel, tinta = t.get("bg", "#ffffea"), t.get("fg", "#222222")
+    suave = t.get("line", "#d8d8b8")
+    return Style.from_dict({
+        "": f"bg:{tinta} {papel}",
+        "info": "#8ab4f8", "secondary": suave, "command": papel, "arg": papel,
+        "auto-suggestion": suave, "rprompt": suave, "continuation": suave,
+        "cmd.ok": papel, "cmd.bad": "#ff6b6b", "kw": papel, "str": papel,
+        "var": papel, "op": papel, "flag": papel, "comment": f"{suave} italic",
+        "dir": "#7ee787 underline", "ls.dir": "#7ee787 underline",
+        "ls.exec": "#ff6b6b underline", "ls.link": f"{papel} italic",
+        "ls.broken": "#ff6b6b", "ls.archive": papel, "ls.image": papel,
+        "ls.media": papel, "ls.code": papel, "ls.doc": papel,
+        "ls.config": suave, "ls.hidden": suave, "ls.file": papel,
+        "hp.empty": suave,
+    })
+
+
+def estilo_base():
+    return merge_styles([estilo_jshell, estilo_tty_acme()])
+
+
 def estilo_menu():
     """Cores da janelinha de completion (cada tema do jtheme muda o menu junto)."""
     t = getattr(jtheme, "T", None) or {}
@@ -2801,7 +2834,7 @@ def estilo_menu():
 
 
 def estilo_atual():
-    return merge_styles([estilo_jshell, estilo_menu()])
+    return merge_styles([estilo_base(), estilo_menu()])
 
 
 def ler_comando(sessao):
