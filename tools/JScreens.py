@@ -774,6 +774,10 @@ def main(argv: list[str] | None = None) -> int:
     if "--help" in args or "-h" in args:
         print(__doc__)
         return 0
+    desconhecida = next((a for a in args if a not in ("--apply", "--show", "--save")), None)
+    if desconhecida is not None:
+        _log(f"JScreens: opcao desconhecida: {desconhecida} (veja --help)")
+        return 2
     if "--apply" in args:
         cfg = carregar_config()
         if cfg is None:
@@ -807,7 +811,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import tkinter as tk
         from tkinter import font as tkfont
-        App(tk, tkfont).rodar()
+        try:
+            app = App(tk, tkfont)
+        except tk.TclError as exc:
+            _log(f"JScreens: nao consegui abrir a janela, sem display grafico? ({exc})")
+            return 3
+        app.rodar()
     finally:
         try:
             os.unlink(lock)

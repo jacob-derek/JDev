@@ -42,8 +42,9 @@ except ImportError as exc:
 APP_DIR = Path(__file__).resolve().parent.parent
 try:  # RandR sem subprocess (jrandr.py ao lado); sem ele o JWM cai no `xrandr` de antes
     import jcore.jrandr as jrandr  # noqa: E402
+    import jcore.jcrtc as jcrtc  # noqa: E402  (estado por saída: nome, conectada, ativa)
 except ImportError:
-    jrandr = None
+    jrandr = jcrtc = None
 try:  # paleta compartilhada (opcional): sem o jtheme.py ao lado vale o Tokyo Night embutido
     import jcore.jtheme as _T  # noqa: E402
 except ImportError:
@@ -131,6 +132,16 @@ def _enviar_toast(titulo: str, corpo: str) -> None:
         log.debug("não consegui enviar o aviso ao JToast", exc_info=True)
 
 
+def _jscreens_aberto() -> bool:
+    """O JScreens está aberto? Então quem desligou uma saída foi o usuário: não religar por cima."""
+    lock = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "jscreens.lock")
+    try:
+        os.kill(int(Path(lock).read_text().strip()), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 @dataclass
 class Client:
     window: object
@@ -149,6 +160,7 @@ class Client:
     monitor: int = 0
     geom: tuple[int, int, int, int] = (80, 80, 800, 600)
     border_hex: str = ""      # cor da borda neste instante (o fade parte dela)
+    casa: Optional[tuple] = None  # (saída, x, y, w, h relativos): monitor que sumiu, para voltar quando religar
 
 
 @dataclass
@@ -171,6 +183,8 @@ class JWM:
         self.height = self.screen.height_in_pixels
         self.monitors: list[tuple[int, int, int, int]] = [(0, 0, self.width, self.height)]
         self.active_monitor = 0
+        self._nomes_rect: dict[tuple, str] = {}        # retângulo -> nome da saída (última leitura RandR)
+        self.mon_names: list[Optional[str]] = []       # nome de cada item de self.monitors
         self.desk_monitor = 0   # índice do monitor primário: onde mora o JDesk
         self._outputs_sig: Optional[tuple] = None
         self._layout_proc: Optional[subprocess.Popen] = None
@@ -359,11 +373,26 @@ class JWM:
         except Exception:
             pass
 
+    def _estado_randr(self):
+        """Estado do RandR com nome e situação de cada saída; None sem RandR ou se a leitura falhar."""
+        if jcrtc is None or self._randr_base is None:
+            return None
+        try:
+            return jcrtc.ler(self.dpy, self.root)
+        except jcrtc.JCrtcErro:
+            log.debug("Falha ao ler o RandR", exc_info=True)
+            return None
+
     def _ler_monitores(self) -> tuple[list[tuple[int, int, int, int]], Optional[tuple[int, int, int, int]]]:
         """(retângulos, primário). RandR direto (sem subprocess, sem re-sondar saídas); `xrandr` só sem RandR."""
-        dados = jrandr.monitores(self.dpy, self.root) if jrandr and self._randr_base is not None else None
-        if dados and dados[0]:
-            return list(dados[0]), dados[1]
+        self._nomes_rect = {}
+        est = self._estado_randr()
+        if est is not None:
+            rects, prim, _ = est.monitores()
+            if rects:
+                self._nomes_rect = {(s.x, s.y, s.w, s.h): s.nome
+                                    for s in est.saidas if s.conectada and s.ativa}
+                return list(rects), prim
         found: list[tuple[int, int, int, int]] = []
         primary: Optional[tuple[int, int, int, int]] = None
         try:
@@ -402,12 +431,28 @@ class JWM:
         # o HDMI inteiro no espaço absoluto. Leva cada janela junto com o monitor dela, para
         # ela ficar no mesmo lugar da tela física em vez de "voar" para outro canto.
         mudancas = _deslocamentos_monitores(self.monitors, novos)
-        self.monitors = novos
+        nomes_antes, self.mon_names = self.mon_names, [self._nomes_rect.get(r) for r in novos]
+        antigos, self.monitors = self.monitors, novos
         self.desk_monitor = self.monitors.index(primary) if primary in self.monitors else 0
         if self.active_monitor in mudancas:
             self.active_monitor = mudancas[self.active_monitor][0]
         self.active_monitor = max(0, min(self.active_monitor, len(self.monitors) - 1))
         for c in self.clients.values():
+            # O monitor da janela sumiu: guarda onde ela morava (antes de ser puxada para outro).
+            if c.casa is None and c.monitor < len(nomes_antes):
+                nome = nomes_antes[c.monitor]
+                if nome and nome not in self.mon_names:
+                    mx, my = antigos[c.monitor][:2]
+                    x, y, w, h = c.geom
+                    c.casa = (nome, x - mx, y - my, w, h)
+            # Ele voltou: a janela volta junto.
+            if c.casa and c.casa[0] in self.mon_names:
+                nome, rx, ry, w, h = c.casa
+                c.monitor = self.mon_names.index(nome)
+                mx, my = self.monitors[c.monitor][:2]
+                c.geom = (mx + rx, my + ry, w, h)
+                c.casa = None
+                continue
             if c.monitor in mudancas:
                 _novo, dx, dy = mudancas[c.monitor]
                 if dx or dy:
@@ -417,10 +462,11 @@ class JWM:
             c.monitor = self._monitor_for_point(x + w // 2, y + h // 2)
 
     def _connected_signature(self) -> Optional[tuple]:
-        """Nomes das saídas com monitor conectado (para detectar ligar/desligar)."""
-        dados = jrandr.monitores(self.dpy, self.root) if jrandr and self._randr_base is not None else None
-        if dados is not None:
-            return dados[2]
+        """(saídas conectadas, saídas ativas): detecta ligar/desligar e CRTC apagado com o cabo no lugar."""
+        est = self._estado_randr()
+        if est is not None:
+            ativas = tuple(sorted(s.nome for s in est.saidas if s.conectada and s.ativa and s.w and s.h))
+            return est.monitores()[2], ativas
         try:
             result = subprocess.run(["xrandr", "--query"], capture_output=True, text=True,
                                     timeout=1.5, check=False)
@@ -428,7 +474,9 @@ class JWM:
             return None
         if result.returncode != 0:
             return None
-        return tuple(sorted(re.findall(r"^(\S+) connected", result.stdout, re.M)))
+        conectadas = re.findall(r"^(\S+) connected", result.stdout, re.M)
+        ativas = re.findall(r"^(\S+) connected(?: primary)? \d+x\d+[+-]", result.stdout, re.M)
+        return tuple(sorted(conectadas)), tuple(sorted(ativas))
 
     def _place_desktop(self) -> None:
         """JDesk sempre cobre o monitor primário (e só ele)."""
@@ -458,6 +506,12 @@ class JWM:
         antes, self._outputs_sig = self._outputs_sig, sig
         if antes is None or sig == antes or not LAYOUT_SCRIPT.is_file():
             self._after_layout()           # mesmas saídas: só mudou modo/posição
+            return
+        # Só a transição ativa -> apagada conta: se o layout não religar (ou a config mandar desligar),
+        # a assinatura absorvida ao fim dele já vem sem a saída, e não há loop.
+        apagadas = (set(antes[1]) - set(sig[1])) & set(sig[0])
+        if sig[0] == antes[0] and (not apagadas or _jscreens_aberto()):
+            self._after_layout()
             return
         log.info("Monitores mudaram: %s -> %s; reaplicando layout", antes, sig)
         try:
@@ -1566,6 +1620,7 @@ class JWM:
         if not c.floating:
             return
         c.auto = False
+        c.casa = None
         x, y, w, h = c.geom
         if direction == "left": x -= MOVE_STEP
         elif direction == "right": x += MOVE_STEP
@@ -1605,6 +1660,7 @@ class JWM:
                 return                      # clique sem arrasto: a janela não muda
             self.drag["ativo"] = True
             c.auto = False
+            c.casa = None
             if not c.floating:
                 c.floating = True
                 self.arrange()
