@@ -472,5 +472,23 @@ def main(args):
     window.mainloop()
 
 
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: jbrowser.py [-h] [--proprio | --web] [URL ou busca]')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-" and a not in ("--proprio", "--web")]
+    if flags:
+        print(f"jbrowser: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        main(args)
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("jbrowser: sem interface gráfica (DISPLAY ausente ou inacessível).", file=sys.stderr)
+        return 3
+    return 0
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    raise SystemExit(_cli(sys.argv[1:]))

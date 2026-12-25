@@ -160,7 +160,7 @@ def escolhido() -> str:
         return nome
     try:
         nome = _resolver(_arquivo().read_text(encoding="utf-8"))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         nome = None
     return nome or PADRAO
 
@@ -181,7 +181,7 @@ def fonte_pedida() -> str | None:
         try:
             base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
             nome = (Path(base) / "jdev" / "font").read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             nome = ""
     return nome or None
 
@@ -607,6 +607,9 @@ def validar(nome: str | None = None) -> list[tuple[str, str, str]]:
 
 def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "list"
+    if cmd in ("-h", "--help"):
+        print(__doc__)
+        return 0
     if cmd in ("list", "ls"):
         for nome, t in THEMES.items():
             marca = "*" if nome == NOME else " "

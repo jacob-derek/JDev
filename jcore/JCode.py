@@ -2178,9 +2178,16 @@ def comando_map(arquivo: str) -> int:
 
 def main() -> None:
     args = sys.argv[1:]
-    if args and args[0] in ("-h", "--help", "-help"):
+    if any(a in ("-h", "--help", "-help") for a in args):
         print(AJUDA, end="")
         return
+    # Flag inventada não pode virar nome de arquivo: recusa antes de tocar em qualquer coisa.
+    subcomando = bool(args) and args[0] in ("-setup", "--setup", "-map", "--map")
+    validas = () if subcomando else ("--novo", "--aqui")
+    for a in args[1 if subcomando else 0:]:
+        if a.startswith("-") and a != "-" and a not in validas:
+            print(f"jcode: opção desconhecida: {a} (veja jcode --help)", file=sys.stderr)
+            sys.exit(2)
     if args and args[0] in ("-setup", "--setup"):
         sys.exit(0 if executar_setup() else 1)
     if args and args[0] in ("-map", "--map"):

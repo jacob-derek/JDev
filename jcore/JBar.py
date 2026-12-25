@@ -1325,12 +1325,8 @@ def main_solo(wm_pid=None):
     root.mainloop()
 
 
-if __name__ == "__main__" and "--solo" in sys.argv:
-    _ap = argparse.ArgumentParser()
-    _ap.add_argument("--solo", action="store_true")
-    _ap.add_argument("--wm-pid", type=int, default=None)
-    main_solo(_ap.parse_args().wm_pid)
-elif __name__ == "__main__":  # teste isolado da barra
+def _teste():
+    """Teste isolado da barra."""
     root = tk.Tk()
     root.title("JBar")
     root.geometry("900x60")
@@ -1342,3 +1338,43 @@ elif __name__ == "__main__":  # teste isolado da barra
     bar.set_workspaces(0, {0})
     bar.start(m)
     root.mainloop()
+
+
+class _Argumentos(argparse.ArgumentParser):
+    def error(self, message):
+        print("JBar: argumentos inválidos (veja --help)", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print("uso: jcore/JBar.py [-h] [--solo [--wm-pid N]]\n"
+              "  sem opções   teste isolado da barra\n"
+              "  --solo       janela própria (modo clean do JWM)\n"
+              "  --wm-pid N   encerra junto com o JWM de PID N (com --solo)")
+        return 0
+    ap = _Argumentos(add_help=False, allow_abbrev=False)
+    ap.add_argument("--solo", action="store_true")
+    ap.add_argument("--wm-pid", type=int, default=None)
+    opts, resto = ap.parse_known_args(args)
+    flags = [a for a in resto if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JBar: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    if opts.solo and resto:
+        ap.error("argumento sobrando")
+    try:
+        if opts.solo:
+            main_solo(opts.wm_pid)
+        else:
+            _teste()
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("JBar: sem interface gráfica (DISPLAY ausente ou inacessível).", file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli(sys.argv[1:]))

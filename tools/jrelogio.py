@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""jrelogio - relógio selva: um tucano fofo espera enquanto a areia da ampulheta cai (1 volta por minuto).
+"""JRelógio — tucano, ampulheta e tempo, na janela ou no terminal.
 
-    python3 jrelogio.py               janela normal (o JWM trata como qualquer janela)
-    python3 jrelogio.py --rapido      a ampulheta vira a cada 10 s (para ver a animação sem esperar)
-    python3 jrelogio.py --ciclo 5m    a ampulheta vira a cada 5 min (aceita 90, 45s, 5m, 1h30m, 1:30)
-    python3 jrelogio.py --timer 25m   conta de agora até 25 min, mostra o tempo que falta e avisa (JToast) no fim
-    python3 jrelogio.py --sem-borda --pos 40,40     janelinha sem moldura (override-redirect) numa posição
-    JRELOGIO_ESCALA=6 muda o tamanho (padrão 5)
-    Botões na janela: hora atual, cronômetro, pausar/continuar, zerar e timer de 5/10/25/60 min.
-    A janela é responsiva: arraste a borda e a cena/painel acompanham mantendo a proporção.
-    python3 jrelogio.py --terminal    tela cheia no terminal (truecolor + meio-bloco; h/c/espaço/z/1-4/q)
+    python3 tools/jrelogio.py                 janela com botões
+    python3 tools/jrelogio.py --terminal      tela cheia no terminal
+    python3 tools/jrelogio.py --timer 25m     abre no timer de 25 minutos
+    python3 tools/jrelogio.py --rapido        ampulheta vira a cada 10 segundos
 
-Tudo é desenhado com quadradinhos (pixel art) a partir de funções puras, então dá para testar sem tela.
-A ampulheta vira de cabeça para baixo no segundo 0; o tucano pisca, respira, e dorme à noite (21h às 6h).
-As cores vêm do jtheme ativo (fundo, pílula, texto, folhas, vidro e areia); sem JDev por perto,
-ele cai para a paleta selva original. A moldura e os 60 pontinhos do minuto seguem o tema também.
+Terminal: h hora · c cronômetro · t timer · espaço pausar/continuar ·
+          z zerar · 1/2/3/4 timer de 5/10/25/60 min · q sair
+
+A cena é a mesma pixel art nos dois lugares: funções puras geram os pixels,
+a janela amplia com vizinho mais próximo e o terminal usa meio-bloco truecolor.
+As cores do cenário seguem o jtheme ativo; o tucano mantém as cores dele.
 """
 from __future__ import annotations
 
@@ -35,43 +32,19 @@ NLIN = TOPO1 - TOPO0 + 1           # 13 linhas de areia em cada bulbo
 FLIP_S = 0.8                       # duração da virada
 
 CORES_BASE = {
-    "bg": "#f4f9e9", "pill": "#e2efc9", "texto": "#3b5d3a", "moldura": "#7fc4de",
+    "bg": "#f4f9e9", "pill": "#e2efc9", "texto": "#3b5d3a",
     "f1": "#6fbf5a", "f2": "#3f9a4a", "f3": "#a5d96b", "vine": "#4f9f55",
     "madeira": "#a8723b", "madeira2": "#7d5128",
     "vidro": "#b9e3f2", "borda": "#7fc4de", "areia": "#f2c14e", "areia2": "#e0a232",
-    "ponto": "#7fae6a", "ponto_aceso": "#f2c14e", "ceu": "#ffd23f",
     "K": "#2b2b33", "W": "#fbf7ee", "Y": "#ffd23f", "O": "#ff8c2a", "R": "#e0443a",
     "B": "#4aa8d8", "P": "#15151a", "F": "#f08a24", "zz": "#7fa9c9",
 }
 
-
-def _mix(a: str, b: str, k: float) -> str:
-    """Mistura duas cores '#rrggbb' (k=0 → a, k=1 → b)."""
-    va, vb = (int(a[i:i + 2], 16) for i in (1, 3, 5)), (int(b[i:i + 2], 16) for i in (1, 3, 5))
-    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(va, vb))
-
-
-def com_cenario(c: dict) -> dict:
-    """Acrescenta as cores do cenário (céu, morros, brilhos), derivadas da paleta."""
-    noite, lua = "#141a38", "#e8ecff"
-    return {
-        **c,
-        "ceu1": _mix(c["bg"], c["borda"], .55), "ceu2": _mix(c["bg"], c["borda"], .32),
-        "ceu3": _mix(c["bg"], c["borda"], .14),
-        "n_ceu1": noite, "n_ceu2": _mix(noite, c["borda"], .14), "n_ceu3": _mix(noite, c["borda"], .27),
-        "monte": _mix(c["bg"], c["f1"], .42), "monte2": _mix(c["bg"], c["f2"], .62),
-        "n_monte": _mix(noite, c["f2"], .28), "n_monte2": _mix(noite, c["f2"], .46),
-        "brilho": _mix(c["vidro"], "#ffffff", .75), "nuvem": _mix(c["bg"], "#ffffff", .7),
-        "estrela": lua, "realce": _mix(c["pill"], c["moldura"], .45), "apagado": _mix(c["bg"], c["texto"], .3), "flor": _mix(c["R"], "#ffffff", .35), "sombra": _mix(c["madeira2"], "#000000", .25),
-    }
-
-
-CORES = com_cenario(CORES_BASE)
+CORES = dict(CORES_BASE)
 _TEMA_ATUAL = None
 
 
 def _raiz_jdev():
-    """Procura a raiz do JDev a partir deste arquivo (tools/, raiz ou Downloads)."""
     aqui = os.path.dirname(os.path.abspath(__file__))
     for cand in (aqui, os.path.dirname(aqui), os.path.expanduser("~/JDev")):
         if os.path.isfile(os.path.join(cand, "jcore", "jtheme.py")):
@@ -80,25 +53,18 @@ def _raiz_jdev():
 
 
 def cores_do_tema(t: dict) -> dict:
-    """Traduz os papéis do jtheme para a cena do relógio, sem apagar a identidade do tucano."""
     claro = bool(t.get("light"))
     return {
         **CORES_BASE,
-        "bg": t["bg_deep"] if not claro else t["bg"],
-        "pill": t["bg_alt"] if not claro else t["bg_hover"],
+        "bg": t["bg"] if claro else t["bg_deep"],
+        "pill": t["bg_hover"] if claro else t["bg_alt"],
         "texto": t["fg_bright"],
-        "moldura": t["border"],
-        "f1": t["green"], "f2": t["cyan"], "f3": t["yellow"], "vine": t["green"],
-        "madeira": t["orange"], "madeira2": t["focus"],
-        "vidro": t["bg_hover"], "borda": t["cyan"],
-        "areia": t["yellow"], "areia2": t["orange"],
-        "ponto": t["dim"], "ponto_aceso": t["focus"], "ceu": t["yellow"],
-        "zz": t["cyan2"],
+        "borda": t["cyan"],
     }
 
 
 def atualizar_tema() -> bool:
-    """Relê o tema escolhido; devolve True se as cores mudaram (troca ao vivo)."""
+    """Relê o jtheme; True quando a paleta muda."""
     global CORES, _TEMA_ATUAL
     raiz = _raiz_jdev()
     if not raiz:
@@ -113,11 +79,12 @@ def atualizar_tema() -> bool:
         tema = jtheme.THEMES.get(nome)
         if not tema:
             return False
-        CORES = com_cenario(cores_do_tema(tema))
+        CORES = cores_do_tema(tema)
         _TEMA_ATUAL = nome
         return True
     except Exception:
         return False
+
 
 # ── tucano 16x15, olhando para a esquerda (para a ampulheta) ──────────────────
 TUCANO = [
@@ -239,8 +206,6 @@ def ampulheta_pixels(p: float, t: float = 0.0, fluxo: bool = True):
         folga = 1 if i == base_n - 1 and base_n > 2 else 0
         for x in range(CX - hw + 1 + folga, CX + hw - folga):
             px.append((x, y, "areia" if (x + y) % 5 else "areia2"))
-    for y in (TOPO0 + 1, TOPO0 + 2, TOPO0 + 3, BASE1 - 3, BASE1 - 2):    # reflexo no vidro
-        px.append((CX - _meia_largura(y) + 2, y, "brilho"))
     if fluxo and 0 < topo_n and base_n < NLIN:
         y_fim = BASE1 - base_n
         fase = int(t * 8)
@@ -301,103 +266,36 @@ def texto_pixels(hhmm: str, dois_pontos: bool = True):
     return out
 
 
-def moldura_pixels():
-    """Moldura fina do tema, com cantos cortados para não virar caixa corporativa."""
+def cenario_pixels(t: float):
+    """Fundo selva: folhas no topo (balançam de leve), cipó à esquerda, galho do tucano, pílula do horário."""
     out = []
-    for x in range(2, W - 2):
-        out += [(x, 0, "moldura"), (x, H - 1, "moldura")]
-    for y in range(2, H - 2):
-        out += [(0, y, "moldura"), (W - 1, y, "moldura")]
-    out += [(1, 1, "moldura"), (W - 2, 1, "moldura"), (1, H - 2, "moldura"), (W - 2, H - 2, "moldura")]
-    return out
-
-
-def minuto_pixels(p: float):
-    """60 pontinhos em volta da ampulheta: o minuto vira relógio de verdade, não só areia."""
-    out = []
-    acesos = int(round(max(0.0, min(1.0, p)) * 60))
-    for i in range(60):
-        ang = -math.pi / 2 + (i / 60) * math.tau
-        x = round(19 + math.cos(ang) * 15)
-        y = round(25 + math.sin(ang) * 19)
-        out.append((x, y, "ponto_aceso" if i < acesos else "ponto"))
-    return out
-
-
-def _disco(cx: int, cy: int, r: int, cor: str):
-    return [(x, y, cor) for x in range(cx - r, cx + r + 1) for y in range(cy - r, cy + r + 1)
-            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + 1]
-
-
-def ceu_pixels(noite: bool, t: float):
-    """Céu em faixas, com sol e nuvens de dia; lua, estrelas piscando de noite."""
-    pre = "n_" if noite else ""
-    out = []
-    for y in range(1, 47):
-        for x in range(1, W - 1):
-            faixa = 1 if y < 15 else 2 if y < 28 else 3
-            if y in (14, 27) and (x + y) % 2:                  # pontilhado entre as faixas
-                faixa += 1
-            out.append((x, y, f"{pre}ceu{faixa}"))
-    if noite:
-        for i, (x, y) in enumerate(((7, 8), (15, 5), (27, 3), (33, 9), (31, 19), (46, 17), (40, 22), (8, 21))):
-            if (int(t * 1.5) + i * 3) % 7:
-                out.append((x, y, "estrela"))
-        out += _disco(43, 9, 3, "ceu") + _disco(45, 8, 3, "n_ceu1")
-    else:
-        out += _disco(43, 9, 3, "ceu")
-        raios = ((43, 4), (43, 14), (38, 9), (48, 9)) if int(t) % 2 else ((40, 6), (46, 6), (40, 12), (46, 12))
-        out += [(x, y, "ceu") for x, y in raios]
-        desl = int(t / 4) % (W + 12)
-        for base, y in ((4, 7), (30, 17)):                     # nuvens passando
-            x = (base + desl) % (W + 12) - 8
-            out += [(x + i, y, "nuvem") for i in range(8)] + [(x + i, y - 1, "nuvem") for i in range(2, 6)]
-    return out
-
-
-def cenario_pixels(t: float, p: float = 0.0, noite: bool = False):
-    """Fundo selva no tema: céu, morros, folhas, cipó, galho, minuto em pontinhos e pílula."""
-    pre = "n_" if noite else ""
-    out = ceu_pixels(noite, t)
-    for x in range(1, W - 1):                     # morros ao fundo e na frente
-        for y in range(round(35 + 3 * math.sin(x / 7)), 47):
-            out.append((x, y, f"{pre}monte"))
-        for y in range(round(43 + 2 * math.sin(x / 4 + 2)), H - 1):
-            out.append((x, y, f"{pre}monte2"))
     bal = int(t / 1.3) % 2
-    for cx, cy, r, cor in ((2, 1, 4, "f2"), (8, 0, 3, "f1"), (13, 0, 2, "f2"), (4, 0, 2, "f3"),
-                           (50, 0, 4, "f2"), (44, 0, 2, "f1"), (39, 0, 1, "f2"), (49, 1, 2, "f1")):
-        out += _disco(cx, cy, r, cor)             # copas
-    for y in range(5, 34):                        # cipó
-        x = 3 + round(math.sin(y / 4))
-        out.append((x, y, "vine"))
-        if y % 7 == 3:
-            lado = 1 if y % 2 else -1
-            out += [(x + lado, y, "f1"), (x + 2 * lado, y - bal, "f3"), (x + lado, y + 1, "f2")]
-    for x in range(31, W - 1):                    # galho
+    for x in range(0, 14):                        # folhagem esquerda
+        for y in range(0, 5):
+            if x + y * 2 < 20 and (x * 3 + y) % 7 != 0:
+                out.append((x, y, "f2" if (x + y) % 3 else "f1"))
+    for x in range(36, 52):                       # folhagem direita
+        for y in range(0, 4):
+            if (51 - x) + y * 2 < 20 and (x + y * 5) % 6 != 0:
+                out.append((x, y, "f2" if (x + y) % 3 else "f3"))
+    for y in range(5, 32):                        # cipó
+        out.append((2 + (1 if (y // 7) % 2 else 0), y, "vine"))
+        if y % 6 == 2:
+            out += [(4 + bal, y, "f1"), (5 + bal, y, "f3"), (4 + bal, y + 1, "f2")]
+    for x in range(30, 52):                       # galho
         out += [(x, 41, "madeira"), (x, 42, "madeira2")]
-    out += [(x, 43, "sombra") for x in range(44, W - 1)]
     out += [(47 + bal, 38, "f1"), (48 + bal, 38, "f3"), (49, 39, "f2"), (48, 40, "f1"), (49, 40, "f3")]
-    out += [(32, 43, "f2"), (33, 43, "f1"), (33, 44, "f2"), (48, 36, "flor"), (47, 37, "flor"),
-            (49, 37, "flor"), (48, 37, "ponto_aceso")]
-    if noite:                                     # vaga-lumes
-        for i, (x, y) in enumerate(((7, 44), (33, 33), (46, 46))):
-            if (int(t * 2) + i) % 3:
-                out.append((x + round(math.sin(t / 2 + i * 2) * 2), y + round(math.cos(t / 3 + i)), "ponto_aceso"))
-    for x in range(8, 44):                        # pílula do horário com borda e sombra
+    for x in range(8, 44):                        # pílula do horário
         for y in range(49, 62):
             if not ((x in (8, 43)) and (y in (49, 61))):
-                borda = x in (8, 43) or y in (49, 61)
-                out.append((x, y, "moldura" if borda else "pill"))
-    out += [(x, 62, "sombra") for x in range(10, 43)]
-    out += moldura_pixels() + minuto_pixels(p)
+                out.append((x, y, "pill"))
     return out
 
 
 def cena_pixels(agora: float, ciclo: float = 60.0, noite: bool | None = None,
                 timer: tuple[float, float] | None = None, cronometro: float | None = None):
     """Lista final de (x, y, cor) em ordem de desenho, para o instante `agora` (timestamp).
-    `timer` = (inicio, duracao): contagem regressiva. `cronometro` = segundos decorridos."""
+    `timer` = (inicio, duracao): contagem regressiva. `cronometro`: segundos decorridos."""
     tm = time.localtime(agora)
     if noite is None:
         noite = eh_noite(tm.tm_hour)
@@ -407,14 +305,13 @@ def cena_pixels(agora: float, ciclo: float = 60.0, noite: bool | None = None,
         texto = texto_restante(dur - (agora - inicio))
         pontos = p >= 1.0 or int(agora) % 2 == 0
     elif cronometro is not None:
-        decorrido = max(0.0, cronometro)
-        p, t = (decorrido % 60.0) / 60.0, 99.0
-        texto = texto_restante(math.floor(decorrido))
-        pontos = int(decorrido) % 2 == 0
+        p, t = (cronometro % 60.0) / 60.0, 99.0
+        texto = texto_restante(cronometro)
+        pontos = int(cronometro) % 2 == 0
     else:
         p, t = progresso(agora, ciclo)
         texto, pontos = time.strftime("%H:%M", tm), int(agora) % 2 == 0
-    px = cenario_pixels(agora, p, noite)
+    px = cenario_pixels(agora)
     if t < FLIP_S:                                # virando: desenha o estado anterior (tudo embaixo) espelhando
         s = math.cos(math.pi * t / FLIP_S)
         px += virar(ampulheta_pixels(1.0, t, fluxo=False), s)
@@ -452,207 +349,232 @@ def agrupar(pixels):
     return saida
 
 
-# ── painel de botões (pixel art, mesma cara da cena) ──────────────────────────
-PAINEL_H = 55                      # altura do painel em unidades
-LETRAS = {                         # fonte 3x5 dos botões (linhas separadas por espaço)
+# ── estado compartilhado (janela e terminal usam o mesmo relógio) ───────────
+class Estado:
+    def __init__(self, timer: float | None = None):
+        self.modo = "timer" if timer else "hora"      # hora | cronometro | timer
+        self.duracao = float(timer or 25 * 60)
+        self.inicio = time.time()
+        self.acumulado = 0.0
+        self.pausado_em: float | None = None
+        self.avisado = False
+
+    def decorrido(self, agora: float | None = None) -> float:
+        agora = time.time() if agora is None else agora
+        fim = self.pausado_em or agora
+        return self.acumulado + max(0.0, fim - self.inicio)
+
+    def escolher(self, modo: str, duracao: float | None = None):
+        self.modo = modo
+        if duracao:
+            self.duracao = float(duracao)
+        self.inicio = time.time()
+        self.acumulado = 0.0
+        self.pausado_em = None
+        self.avisado = False
+
+    def pausar(self):
+        if self.modo == "hora":
+            return
+        if self.pausado_em:
+            self.inicio = time.time()
+            self.pausado_em = None
+        else:
+            self.acumulado = self.decorrido()
+            self.pausado_em = time.time()
+
+    def zerar(self):
+        self.escolher(self.modo, self.duracao if self.modo == "timer" else None)
+
+    def cena(self, agora: float, ciclo: float):
+        tempo = self.decorrido(agora)
+        if self.modo == "timer":
+            return cena_pixels(agora, ciclo, timer=(agora - tempo, self.duracao))
+        if self.modo == "cronometro":
+            return cena_pixels(agora, ciclo, cronometro=tempo)
+        return cena_pixels(agora, ciclo)
+
+    def terminou(self, agora: float | None = None) -> bool:
+        return self.modo == "timer" and self.decorrido(agora) >= self.duracao
+
+
+def _avisar():
+    try:
+        raiz = _raiz_jdev()
+        if raiz and raiz not in sys.path:
+            sys.path.insert(0, raiz)
+        import jcore.jhello as jhello
+        jhello.notificar("Tempo! ⏳", "a areia acabou", 8000)
+    except Exception:
+        pass
+
+
+# ── painel pixel art (mesma grade da cena) ───────────────────────────────────
+PAINEL_H = 30
+LARGURA_TOTAL = 76
+ALTURA_TOTAL = H + PAINEL_H
+LETRAS = {
     "A": "010 101 111 101 101", "C": "011 100 100 100 011", "E": "111 100 110 100 111",
-    "H": "101 101 111 101 101", "I": "111 010 010 010 111", "M": "101 111 111 101 101",
-    "N": "110 101 101 101 101", "O": "010 101 101 101 010", "P": "110 101 110 100 100",
-    "R": "110 101 110 101 101", "S": "011 100 010 001 110", "T": "111 010 010 010 010",
-    "U": "101 101 101 101 111", "Z": "111 001 010 100 111",
+    "G": "011 100 101 101 011", "H": "101 101 111 101 101", "I": "111 010 010 010 111",
+    "M": "101 111 101 101 101", "N": "110 101 101 101 101", "O": "010 101 101 101 010",
+    "P": "110 101 110 100 100", "R": "110 101 110 101 101", "S": "011 100 010 001 110",
+    "T": "111 010 010 010 010", "U": "101 101 101 101 111", "Z": "111 001 010 100 111",
     "0": "111 101 101 101 111", "1": "010 110 010 010 111", "2": "111 001 111 100 111",
     "5": "111 100 111 001 111", "6": "111 100 111 101 111",
 }
 
 
-def botoes_layout(largura: int, modo: str, duracao: float, pausado: bool):
-    """[(nome, x, y, w, h, texto, ativo, habilitado)] em unidades do painel."""
-    def fileira(y, h, itens, vao=3):
-        util = largura - 8 - vao * (len(itens) - 1)
-        for i, (nome, texto, ativo, ok) in enumerate(itens):
-            x0, x1 = util * i // len(itens), util * (i + 1) // len(itens)
-            yield nome, 4 + x0 + vao * i, y, x1 - x0, h, texto, ativo, ok
-
-    relogio = modo != "hora"
+def botoes(estado: Estado):
+    """[(nome, x, y, w, h, rótulo, ativo, habilitado)] em pixels lógicos."""
+    relogio = estado.modo != "hora"
     return [
-        *fileira(3, 14, [("hora", "HORA", modo == "hora", True),
-                         ("cronometro", "CRONÔMETRO", modo == "cronometro", True)]),
-        *fileira(20, 14, [(f"timer{m * 60}", f"{m} MIN", modo == "timer" and duracao == m * 60, True)
-                          for m in (5, 10, 25, 60)]),
-        *fileira(37, 14, [("pausar", "CONTINUAR" if pausado else "PAUSAR", pausado, relogio),
-                          ("zerar", "ZERAR", False, relogio)]),
+        ("hora", 2, H + 2, 23, 8, "HORA", estado.modo == "hora", True),
+        ("cronometro", 27, H + 2, 23, 8, "CRONO", estado.modo == "cronometro", True),
+        ("timer", 52, H + 2, 22, 8, "TIMER", estado.modo == "timer", True),
+        ("timer5", 2, H + 11, 17, 8, "5M", estado.modo == "timer" and estado.duracao == 300, True),
+        ("timer10", 20, H + 11, 17, 8, "10M", estado.modo == "timer" and estado.duracao == 600, True),
+        ("timer25", 38, H + 11, 17, 8, "25M", estado.modo == "timer" and estado.duracao == 1500, True),
+        ("timer60", 56, H + 11, 18, 8, "60M", estado.modo == "timer" and estado.duracao == 3600, True),
+        ("pausar", 2, H + 20, 36, 8, "SEGUE" if estado.pausado_em else "PAUSAR",
+         bool(estado.pausado_em), relogio),
+        ("zerar", 39, H + 20, 35, 8, "ZERAR", False, relogio),
     ]
 
 
-def rotulo_pixels(texto: str, x: int, y: int, cor: str):
-    """Pixels do rótulo; 'Ô' ganha o acento em cima do O."""
+def _rotulo(texto, x, y, cor):
     out = []
     for ch in texto:
-        if ch == " ":
-            x += 2
-            continue
-        if ch == "Ô":
-            out += [(x + 1, y - 3, cor), (x, y - 2, cor), (x + 2, y - 2, cor)]
-            ch = "O"
         for j, linha in enumerate(LETRAS[ch].split()):
             out += [(x + i, y + j, cor) for i, bit in enumerate(linha) if bit == "1"]
         x += 4
     return out
 
 
-def botao_pixels(botao, sobre: bool = False):
-    """Um botão com cantos cortados, sombra embaixo (afunda quando ativo) e rótulo centrado."""
-    _nome, x, y, w, h, texto, ativo, ok = botao
-    if ativo:
-        fundo, borda, letra = "ponto_aceso", "sombra", "bg"
-    elif not ok:
-        fundo, borda, letra = "bg", "pill", "apagado"
-    else:
-        fundo, borda, letra = "realce" if sobre else "pill", "moldura", "texto"
-    y += 1 if ativo else 0
-    alt = h - 2
+def painel_pixels(estado: Estado, foco: str | None = None):
     out = []
-    for j in range(alt):
-        for i in range(w):
-            canto_x, canto_y = min(i, w - 1 - i), min(j, alt - 1 - j)
-            if canto_x + canto_y < 1:
-                continue
-            na_borda = canto_x == 0 or canto_y == 0 or canto_x + canto_y == 1
-            out.append((x + i, y + j, borda if na_borda else fundo))
-    if ok and not ativo:
-        out += [(x + i, y + alt, "moldura") for i in range(1, w - 1)]
-    largura = sum(2 if c == " " else 4 for c in texto) - 1
-    return out + rotulo_pixels(texto, x + (w - largura) // 2, y + (alt - 5) // 2, letra)
+    for nome, x, y, w, h, texto, ativo, ok in botoes(estado):
+        if ativo:
+            fundo, borda, letra = "areia", "madeira2", "K"
+        elif not ok:
+            fundo, borda, letra = "bg", "pill", "zz"
+        elif nome == foco:
+            fundo, borda, letra = "f3", "f2", "texto"
+        else:
+            fundo, borda, letra = "pill", "f2", "texto"
+        for j in range(h):
+            for i in range(w):
+                if (i, j) in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+                    continue
+                cor = borda if i in (0, w - 1) or j in (0, h - 1) else fundo
+                out.append((x + i, y + j, cor))
+        largura = len(texto) * 4 - 1
+        out += _rotulo(texto, x + (w - largura) // 2, y + 1, letra)
+    return out
 
 
-# ── janela (Tk) ───────────────────────────────────────────────────────────────
+def ativar(estado: Estado, nome: str):
+    if nome in ("hora", "cronometro", "timer"):
+        estado.escolher(nome)
+    elif nome.startswith("timer") and nome != "timer":
+        estado.escolher("timer", int(nome[5:]) * 60)
+    elif nome == "pausar":
+        estado.pausar()
+    elif nome == "zerar":
+        estado.zerar()
+
+
+# ── janela (Tk): uma imagem só, cena + painel ────────────────────────────────
 def rodar(rapido: bool = False, sem_borda: bool = False, pos: str | None = None,
           ciclo: float | None = None, timer: float | None = None) -> int:
     import tkinter as tk
-    esc = int(os.environ.get("JRELOGIO_ESCALA", "5") or 5)
+
     ciclo = ciclo or (10.0 if rapido else 60.0)
     atualizar_tema()
+    estado = Estado(timer)
     root = tk.Tk()
-    root.title("JRelogio")
+    root.title("JRelógio")
+    root.minsize(304, 376)
+    root.geometry("456x564")
     root.configure(bg=CORES["bg"])
-    root.resizable(True, True)
-    root.minsize(220, 330)
-    root.geometry(f"{W * esc}x{H * esc + PAINEL_H * max(1, esc * 2 // 5)}")
-    cv = tk.Canvas(root, width=W * esc, height=H * esc, bg=CORES["bg"], highlightthickness=0, bd=0)
-    cv.pack(fill="both", expand=True)
+    base = tk.PhotoImage(width=LARGURA_TOTAL, height=ALTURA_TOTAL)
+    label = tk.Label(root, image=base, bg=CORES["bg"], bd=0, highlightthickness=0)
+    label.pack(fill="both", expand=True)
+    vista = {"zoom": 0, "foto": None, "ultimo": None, "job": None, "foco": None}
 
-    estado = {
-        "modo": "timer" if timer else "hora",       # hora | cronometro | timer
-        "duracao": float(timer or 25 * 60),
-        "inicio": time.time(),
-        "pausado_em": None,
-        "acumulado": 0.0,
-        "avisado": False,
-    }
-    dim = {"largura_px": W * esc, "altura_px": H * esc, "u": max(1, esc * 2 // 5)}
-    painel = tk.Canvas(root, width=W * esc, height=PAINEL_H * dim["u"], bg=CORES["bg"],
-                       highlightthickness=0, bd=0)
-    painel.pack(fill="x")
-    sobre = {"nome": None}
+    def aplicar_zoom():
+        vista["job"] = None
+        zoom = max(1, min(max(LARGURA_TOTAL, label.winfo_width()) // LARGURA_TOTAL,
+                          max(ALTURA_TOTAL, label.winfo_height()) // ALTURA_TOTAL))
+        if zoom != vista["zoom"]:
+            vista["zoom"] = zoom
+            vista["foto"] = base.zoom(zoom, zoom)
+            label.configure(image=vista["foto"])
 
-    def escala_cena():
-        return max(1.0, min(dim["largura_px"] / W, dim["altura_px"] / H))
+    def agendar_zoom(_e=None):
+        if vista["job"]:
+            root.after_cancel(vista["job"])
+        vista["job"] = root.after(90, aplicar_zoom)
 
-    def origem_cena():
-        esc_cena = escala_cena()
-        return ((dim["largura_px"] - W * esc_cena) / 2,
-                (dim["altura_px"] - H * esc_cena) / 2, esc_cena)
+    def desenhar(force=False):
+        agora = time.time()
+        if atualizar_tema():
+            root.configure(bg=CORES["bg"])
+            label.configure(bg=CORES["bg"])
+            force = True
+        if estado.terminou(agora) and not estado.avisado:
+            estado.avisado = True
+            root.bell()
+            _avisar()
+        pixels = [(x + 12, y, c) for x, y, c in estado.cena(agora, ciclo)] + painel_pixels(estado, vista["foco"])
+        mapa = {(x, y): c for x, y, c in pixels}
+        assinatura = tuple(mapa.get((x, y), "bg")
+                           for y in range(ALTURA_TOTAL) for x in range(LARGURA_TOTAL))
+        if force or assinatura != vista["ultimo"]:
+            vista["ultimo"] = assinatura
+            linhas = ["{" + " ".join(CORES[mapa.get((x, y), "bg")] for x in range(LARGURA_TOTAL)) + "}"
+                      for y in range(ALTURA_TOTAL)]
+            base.put(" ".join(linhas))
+            if vista["zoom"]:
+                vista["foto"] = base.zoom(vista["zoom"], vista["zoom"])
+                label.configure(image=vista["foto"])
 
-    def decorrido(agora=None):
-        agora = time.time() if agora is None else agora
-        fim = estado["pausado_em"] or agora
-        return estado["acumulado"] + max(0.0, fim - estado["inicio"])
-
-    def layout():
-        return botoes_layout(max(80, dim["largura_px"] // dim["u"]), estado["modo"], estado["duracao"], bool(estado["pausado_em"]))
-
-    def pintar_botoes():
-        painel.configure(bg=CORES["bg"])
-        painel.delete("all")
-        for botao in layout():
-            pixels = {(x, y): c for x, y, c in botao_pixels(botao, sobre["nome"] == botao[0])}
-            linhas = sorted(pixels, key=lambda xy: (xy[1], xy[0]))
-            u = dim["u"]
-            for x, y in linhas:
-                painel.create_rectangle(x * u, y * u, (x + 1) * u, (y + 1) * u,
-                                        fill=CORES[pixels[x, y]], outline="")
-
-    def alvo(e):
-        for nome, x, y, w, h, _texto, _ativo, ok in layout():
-            if ok and x * dim["u"] <= e.x < (x + w) * dim["u"] and y * dim["u"] <= e.y < (y + h) * dim["u"]:
+    def botao_em(e):
+        if not vista["zoom"]:
+            return None
+        # A imagem fica centrada no label.
+        ox = (label.winfo_width() - LARGURA_TOTAL * vista["zoom"]) // 2
+        oy = (label.winfo_height() - ALTURA_TOTAL * vista["zoom"]) // 2
+        x, y = (e.x - ox) // vista["zoom"], (e.y - oy) // vista["zoom"]
+        for nome, bx, by, bw, bh, _t, _a, ok in botoes(estado):
+            if ok and bx <= x < bx + bw and by <= y < by + bh:
                 return nome
         return None
 
     def mover(e):
-        nome = alvo(e) if e else None
-        if nome != sobre["nome"]:
-            sobre["nome"] = nome
-            painel.configure(cursor="hand2" if nome else "")
-            pintar_botoes()
+        nome = botao_em(e)
+        if nome != vista["foco"]:
+            vista["foco"] = nome
+            label.configure(cursor="hand2" if nome else "")
+            desenhar(force=True)
 
     def clicar(e):
-        nome = alvo(e)
-        if nome in ("hora", "cronometro"):
-            escolher(nome)
-        elif nome == "pausar":
-            pausar()
-        elif nome == "zerar":
-            zerar()
-        elif nome:
-            escolher("timer", float(nome.removeprefix("timer")))
+        nome = botao_em(e)
+        if nome:
+            ativar(estado, nome)
+            desenhar(force=True)
 
-    painel.bind("<Motion>", mover)
-    painel.bind("<Leave>", lambda _e: mover(None))
-    painel.bind("<Button-1>", clicar)
+    label.bind("<Configure>", agendar_zoom)
+    label.bind("<Motion>", mover)
+    label.bind("<Leave>", lambda _e: mover(type("E", (), {"x": -999, "y": -999})()))
+    label.bind("<Button-1>", clicar)
 
-    def escolher(modo, duracao=None):
-        estado["modo"] = modo
-        if duracao:
-            estado["duracao"] = float(duracao)
-        estado["inicio"] = time.time()
-        estado["acumulado"] = 0.0
-        estado["pausado_em"] = None
-        estado["avisado"] = False
-        pintar_botoes()
-
-    def pausar():
-        if estado["modo"] == "hora":
+    def quadro():
+        try:
+            desenhar()
+            virando = estado.modo == "hora" and progresso(time.time(), ciclo)[1] < FLIP_S
+            root.after(60 if virando else 200, quadro)
+        except tk.TclError:
             return
-        if estado["pausado_em"]:
-            estado["inicio"] = time.time()
-            estado["pausado_em"] = None
-        else:
-            estado["acumulado"] = decorrido()
-            estado["pausado_em"] = time.time()
-        pintar_botoes()
-
-    def zerar():
-        escolher(estado["modo"], estado["duracao"] if estado["modo"] == "timer" else None)
-
-    pintar_botoes()
-
-    def redimensionar(e):
-        if e.widget is not root:
-            return
-        largura_px = max(220, e.width)
-        altura_total = max(330, e.height)
-        altura_painel = max(82, min(190, round(altura_total * 0.24)))
-        novo_u = max(1, round(altura_painel / PAINEL_H))
-        mudou = (largura_px != dim["largura_px"] or
-                 altura_total - altura_painel != dim["altura_px"] or novo_u != dim["u"])
-        dim["largura_px"] = largura_px
-        dim["altura_px"] = altura_total - altura_painel
-        dim["u"] = novo_u
-        painel.configure(height=PAINEL_H * novo_u)
-        if mudou:
-            pintar_botoes()
-
-    root.bind("<Configure>", redimensionar)
 
     if sem_borda:
         root.overrideredirect(True)
@@ -664,54 +586,22 @@ def rodar(rapido: bool = False, sem_borda: bool = False, pos: str | None = None,
                 pass
     root.bind("<Escape>", lambda _e: root.destroy())
     root.bind("q", lambda _e: root.destroy())
-    root.bind("h", lambda _e: escolher("hora"))
-    root.bind("c", lambda _e: escolher("cronometro"))
-    root.bind("<space>", lambda _e: pausar())
-
-    def avisar():
-        try:
-            raiz = _raiz_jdev()
-            if raiz and raiz not in sys.path:
-                sys.path.insert(0, raiz)
-            import jcore.jhello as jhello
-            jhello.notificar("Tempo! ⏳", "a areia acabou", 8000)
-        except Exception:
-            pass
-
-    def quadro():
-        try:
-            agora = time.time()
-            if atualizar_tema():
-                root.configure(bg=CORES["bg"])
-                cv.configure(bg=CORES["bg"])
-                pintar_botoes()
-            cv.delete("all")
-            modo = estado["modo"]
-            tempo = decorrido(agora)
-            timer_arg = None
-            crono_arg = None
-            if modo == "timer":
-                timer_arg = (agora - tempo, estado["duracao"])
-                if tempo >= estado["duracao"] and not estado["avisado"]:
-                    estado["avisado"] = True
-                    avisar()
-            elif modo == "cronometro":
-                crono_arg = tempo
-            ox, oy, esc_cena = origem_cena()
-            for x, y, w, c in agrupar(cena_pixels(agora, ciclo, timer=timer_arg, cronometro=crono_arg)):
-                cv.create_rectangle(ox + x * esc_cena, oy + y * esc_cena,
-                                    ox + (x + w) * esc_cena, oy + (y + 1) * esc_cena,
-                                    fill=CORES[c], outline="")
-            virando = modo == "hora" and progresso(agora, ciclo)[1] < FLIP_S
-            root.after(50 if virando else 150, quadro)
-        except tk.TclError:
-            return
+    for tecla, nome in (("h", "hora"), ("c", "cronometro"), ("t", "timer"),
+                        ("z", "zerar")):
+        root.bind(tecla, lambda _e, n=nome: (ativar(estado, n), desenhar(force=True)))
+    root.bind("<space>", lambda _e: (ativar(estado, "pausar"), desenhar(force=True)))
+    for i, minutos in enumerate((5, 10, 25, 60), 1):
+        root.bind(str(i), lambda _e, m=minutos: (ativar(estado, f"timer{m}"),
+                                                 desenhar(force=True)))
+    root.update_idletasks()
+    aplicar_zoom()
+    desenhar(force=True)
     quadro()
     root.mainloop()
     return 0
 
 
-# ── terminal tela cheia ───────────────────────────────────────────────────────
+# ── terminal: grade exata, 1 pixel = 1 coluna, 2 pixels = 1 linha ───────────
 def _rgb(cor: str):
     return tuple(int(cor[i:i + 2], 16) for i in (1, 3, 5))
 
@@ -721,109 +611,114 @@ def _ansi(cor: str, fundo: bool = False) -> str:
     return f"\x1b[{48 if fundo else 38};2;{r};{g};{b}m"
 
 
-def _quadro_terminal(pixels, cols: int, rows: int, botoes_texto: str) -> str:
-    """Desenha a cena com meio-bloco truecolor, centrada e responsiva ao terminal."""
+def _linhas_terminal(pixels, cols: int, rows: int, estado: Estado, foco: str) -> list[str]:
+    if cols < W + 2 or rows < H // 2 + 9:
+        return [
+            "JRelógio precisa de um terminal um pouco maior.".center(cols),
+            f"Agora: {cols}x{rows} · ideal: pelo menos {W + 2}x{H // 2 + 9}".center(cols),
+            "q sai".center(cols),
+        ]
     mapa = {(x, y): c for x, y, c in pixels}
-    linhas_cena = max(10, rows - 5)
-    escala = min(cols / W, (linhas_cena * 2) / H)
-    largura_saida = max(1, int(W * escala))
-    altura_saida = max(2, int(H * escala))
-    margem = max(0, (cols - largura_saida) // 2)
-    topo = max(0, (linhas_cena - (altura_saida + 1) // 2) // 2)
-    partes = ["\x1b[H"]
-    partes.append("\n" * topo)
-    for yy in range(0, altura_saida, 2):
-        linha = [" " * margem]
+    margem = (cols - W) // 2
+    linhas = []
+    for y in range(0, H, 2):
+        partes = [" " * margem]
         ultima = None
-        for xx in range(largura_saida):
-            x = min(W - 1, int(xx / escala))
-            y1 = min(H - 1, int(yy / escala))
-            y2 = min(H - 1, int((yy + 1) / escala))
-            c1 = CORES[mapa.get((x, y1), "bg")]
-            c2 = CORES[mapa.get((x, y2), "bg")]
-            chave = (c1, c2)
-            if chave != ultima:
-                linha.append(_ansi(c1) + _ansi(c2, fundo=True))
-                ultima = chave
-            linha.append("▀")
-        linha.append("\x1b[0m")
-        partes.append("".join(linha))
-    partes.append("")
-    partes.append(botoes_texto[:cols].center(cols))
-    partes.append("h hora · c cronômetro · espaço pausar · z zerar · 1-4 timer · q sair"[:cols].center(cols))
-    return "\n".join(partes)
+        for x in range(W):
+            c1 = CORES[mapa.get((x, y), "bg")]
+            c2 = CORES[mapa.get((x, y + 1), "bg")]
+            if (c1, c2) != ultima:
+                partes.append(_ansi(c1) + _ansi(c2, fundo=True))
+                ultima = (c1, c2)
+            partes.append("▀")
+        partes.append("\x1b[0m")
+        linhas.append("".join(partes))
+
+    def caixa(nome, texto):
+        ativo = any(b[0] == nome and b[6] for b in botoes(estado))
+        if nome == foco:
+            return f"\x1b[7m[{texto}]\x1b[0m"
+        return f"[{'●' if ativo else '○'} {texto}]" if nome in ("hora", "cronometro", "timer") else f"[{texto}]"
+
+    linhas.append("")
+    linhas.append(" ".join([
+        caixa("hora", "hora"), caixa("cronometro", "cronômetro"), caixa("timer", "timer"),
+    ]).center(cols + 18))  # compensa os códigos ANSI na centralização
+    linhas.append(" ".join([
+        caixa("timer5", "5m"), caixa("timer10", "10m"),
+        caixa("timer25", "25m"), caixa("timer60", "60m"),
+        caixa("pausar", "segue" if estado.pausado_em else "pausar"),
+        caixa("zerar", "zerar"),
+    ]).center(cols + 12))
+    linhas.append("←→↑↓ escolher · Enter apertar · h/c/t · espaço · z · 1-4 · q sair"[:cols].center(cols))
+    return linhas
 
 
-def rodar_terminal(rapido: bool = False, ciclo: float | None = None, timer: float | None = None) -> int:
-    """JRelógio em tela cheia no terminal, com os mesmos modos e botões por teclado."""
+def rodar_terminal(rapido: bool = False, ciclo: float | None = None,
+                   timer: float | None = None) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("jrelogio: --terminal precisa de um terminal de verdade", file=sys.stderr)
         return 2
     import termios
     import tty
+
     ciclo = ciclo or (10.0 if rapido else 60.0)
     atualizar_tema()
-    estado = {"modo": "timer" if timer else "hora", "duracao": float(timer or 25 * 60),
-              "inicio": time.time(), "pausado_em": None, "acumulado": 0.0, "avisado": False}
-
-    def decorrido(agora=None):
-        agora = time.time() if agora is None else agora
-        fim = estado["pausado_em"] or agora
-        return estado["acumulado"] + max(0.0, fim - estado["inicio"])
-
-    def escolher(modo, duracao=None):
-        estado.update(modo=modo, inicio=time.time(), acumulado=0.0, pausado_em=None, avisado=False)
-        if duracao:
-            estado["duracao"] = float(duracao)
-
-    def pausar():
-        if estado["modo"] == "hora":
-            return
-        if estado["pausado_em"]:
-            estado["inicio"] = time.time(); estado["pausado_em"] = None
-        else:
-            estado["acumulado"] = decorrido(); estado["pausado_em"] = time.time()
-
+    estado = Estado(timer)
+    nomes = [b[0] for b in botoes(estado)]
+    foco_i = 0
     fd = sys.stdin.fileno()
     antigo = termios.tcgetattr(fd)
+    anteriores: list[str] = []
     try:
         tty.setcbreak(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")
         while True:
             atualizar_tema()
             agora = time.time()
-            tempo = decorrido(agora)
-            timer_arg = (agora - tempo, estado["duracao"]) if estado["modo"] == "timer" else None
-            crono_arg = tempo if estado["modo"] == "cronometro" else None
-            if estado["modo"] == "timer" and tempo >= estado["duracao"] and not estado["avisado"]:
-                estado["avisado"] = True
+            if estado.terminou(agora) and not estado.avisado:
+                estado.avisado = True
                 sys.stdout.write("\a")
+                _avisar()
             cols, rows = shutil.get_terminal_size((80, 24))
-            ativo = estado["modo"]
-            botoes = (f"[{'●' if ativo == 'hora' else '○'} hora] "
-                      f"[{'●' if ativo == 'cronometro' else '○'} cronômetro] "
-                      f"[{'continuar' if estado['pausado_em'] else 'pausar'}] [zerar] "
-                      f"[5] [10] [25] [60] min")
-            quadro = _quadro_terminal(cena_pixels(agora, ciclo, timer=timer_arg, cronometro=crono_arg),
-                                      cols, rows, botoes)
-            sys.stdout.write(quadro + "\x1b[J")
-            sys.stdout.flush()
-            prontos, _, _ = select.select([sys.stdin], [], [], 0.15)
+            linhas = _linhas_terminal(estado.cena(agora, ciclo), cols, rows,
+                                      estado, nomes[foco_i])
+            saida = []
+            for i, linha in enumerate(linhas):
+                if i >= len(anteriores) or anteriores[i] != linha:
+                    saida.append(f"\x1b[{i + 1};1H{linha}\x1b[K")
+            if len(anteriores) > len(linhas):
+                saida.append(f"\x1b[{len(linhas) + 1};1H\x1b[J")
+            if saida:
+                sys.stdout.write("".join(saida))
+                sys.stdout.flush()
+            anteriores = linhas
+            prontos, _, _ = select.select([sys.stdin], [], [], 0.2)
             if not prontos:
                 continue
-            tecla = os.read(fd, 1).decode(errors="ignore")
-            if tecla in ("q", "\x1b", "\x03"):
+            dados = os.read(fd, 32).decode(errors="ignore")
+            if dados in ("q", "\x03"):
                 break
-            elif tecla == "h":
-                escolher("hora")
-            elif tecla == "c":
-                escolher("cronometro")
-            elif tecla == " ":
-                pausar()
-            elif tecla == "z":
-                escolher(estado["modo"], estado["duracao"] if estado["modo"] == "timer" else None)
-            elif tecla in "1234":
-                escolher("timer", (5, 10, 25, 60)[int(tecla) - 1] * 60)
+            elif dados == "\x1b":
+                break
+            elif dados in ("\x1b[C", "\x1b[B", "\t"):
+                foco_i = (foco_i + 1) % len(nomes)
+            elif dados in ("\x1b[D", "\x1b[A"):
+                foco_i = (foco_i - 1) % len(nomes)
+            elif dados in ("\r", "\n"):
+                ativar(estado, nomes[foco_i])
+            elif dados == "h":
+                estado.escolher("hora")
+            elif dados == "c":
+                estado.escolher("cronometro")
+            elif dados == "t":
+                estado.escolher("timer")
+            elif dados == " ":
+                estado.pausar()
+            elif dados == "z":
+                estado.zerar()
+            elif dados in "1234":
+                estado.escolher("timer", (5, 10, 25, 60)[int(dados) - 1] * 60)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, antigo)
         sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
@@ -831,29 +726,51 @@ def rodar_terminal(rapido: bool = False, ciclo: float | None = None, timer: floa
     return 0
 
 
+AJUDA = """uso: jrelogio [--terminal] [--timer 25m] [--ciclo 5m] [--rapido]
+              [--sem-borda] [--pos X,Y]
+
+Janela com botões ou terminal em tela cheia, com o mesmo tucano pixel art.
+Terminal: h hora · c cronômetro · t timer · espaço pausar · z zerar ·
+          1/2/3/4 timer de 5/10/25/60 min · q sair
+"""
+
+
 def main(argv=None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    pos = None
-    if "--pos" in argv:
-        i = argv.index("--pos")
-        pos = argv[i + 1] if i + 1 < len(argv) else None
-    def valor(flag):
-        if flag in argv:
-            i = argv.index(flag)
-            return parse_duracao(argv[i + 1]) if i + 1 < len(argv) else None
-        return None
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "-h" in argv or "--help" in argv:
+        print(AJUDA)
+        return 0
+    conhecidas = {"--terminal", "--tty", "--rapido", "--sem-borda",
+                  "--timer", "--ciclo", "--pos"}
+    valores = {}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg not in conhecidas:
+            print(f"jrelogio: opção desconhecida: {arg} (veja jrelogio --help)", file=sys.stderr)
+            return 2
+        if arg in ("--timer", "--ciclo", "--pos"):
+            if i + 1 >= len(argv):
+                print(f"jrelogio: {arg} precisa de um valor", file=sys.stderr)
+                return 2
+            valores[arg] = argv[i + 1]
+            i += 2
+        else:
+            valores[arg] = True
+            i += 1
     try:
-        if "--terminal" in argv or "--tty" in argv:
-            return rodar_terminal("--rapido" in argv, valor("--ciclo"), valor("--timer"))
-        return rodar("--rapido" in argv, "--sem-borda" in argv, pos, valor("--ciclo"), valor("--timer"))
+        ciclo = parse_duracao(valores["--ciclo"]) if "--ciclo" in valores else None
+        timer = parse_duracao(valores["--timer"]) if "--timer" in valores else None
+        if "--terminal" in valores or "--tty" in valores:
+            return rodar_terminal(bool(valores.get("--rapido")), ciclo, timer)
+        return rodar(bool(valores.get("--rapido")), bool(valores.get("--sem-borda")),
+                     valores.get("--pos"), ciclo, timer)
     except ValueError as exc:
-        print(f"jrelogio: duração inválida ({exc}). Exemplos: 90, 45s, 5m, 1h30m, 1:30", file=sys.stderr)
+        print(f"jrelogio: duração inválida ({exc}). Exemplos: 90, 45s, 5m, 1h30m, 1:30",
+              file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 0
-    except Exception as exc:
-        print(f"jrelogio: {exc}", file=sys.stderr)
-        return 1
 
 
 if __name__ == "__main__":

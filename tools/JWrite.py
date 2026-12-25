@@ -2,6 +2,7 @@
 
 import curses
 import random
+import sys
 import time
 
 WORDS = """
@@ -133,8 +134,27 @@ def game(stdscr):
             return
 
 
-if __name__ == "__main__":
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: tools/JWrite.py [-h]\nAquecimento de digitação de 30 segundos. Esc sai.')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JWrite: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise curses.error("sem terminal")
+        curses.setupterm()  # TERM ausente ou desconhecido falha aqui
+    except curses.error:
+        print("JWrite: precisa de um terminal interativo (confira também o TERM).", file=sys.stderr)
+        return 3
     try:
         curses.wrapper(game)
     except KeyboardInterrupt:
         pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli(sys.argv[1:]))

@@ -537,5 +537,23 @@ def main():
     root.mainloop()
 
 
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: jcore/JDesk.py [-h]\nAmbiente de terminal com vários painéis.')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JDesk: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        main()
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("JDesk: sem interface gráfica (DISPLAY ausente ou inacessível).", file=sys.stderr)
+        return 3
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_cli(sys.argv[1:]))

@@ -564,6 +564,10 @@ def servir(pai: int = 0) -> int:
 
 
 def main(argv) -> int:
+    uso = "uso: jcore/jipc.py barramento [--pai PID] | quem"
+    if argv[:1] in (["-h"], ["--help"]):
+        print(uso)
+        return 0
     if argv[:1] == ["barramento"]:
         pai = 0
         if argv[1:2] == ["--pai"]:
@@ -581,7 +585,7 @@ def main(argv) -> int:
         for p in quem():
             print(f"{p['name']:8} pid={p['pid']:<7} {p['tty']:12} {' '.join(p['caps'])}")
         return 0
-    print("uso: jcore/jipc.py barramento [--pai PID] | quem", file=sys.stderr)
+    print(uso, file=sys.stderr)
     return 2
 
 

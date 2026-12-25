@@ -617,5 +617,23 @@ def main() -> int:
     return 0
 
 
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: tools/JSlides.py [-h] arquivo.pptx|.ppt|.odp|.pdf|.epub\nVisualizador de apresentações.')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JSlides: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        codigo = main()
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("JSlides: sem interface gráfica (DISPLAY ausente ou inacessível).", file=sys.stderr)
+        return 3
+    return codigo
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(_cli(sys.argv[1:]))

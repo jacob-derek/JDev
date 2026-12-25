@@ -5,6 +5,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from tkinter import font as tkfont
@@ -376,5 +377,23 @@ def _main_ui():
     root.mainloop()
 
 
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: jcore/JRun.py [-h]\nLançador de aplicativos e comandos.')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JRun: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        main()
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("JRun: sem interface gráfica (DISPLAY ausente ou inacessível).", file=sys.stderr)
+        return 3
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_cli(sys.argv[1:]))

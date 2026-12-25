@@ -44,7 +44,7 @@ CORES_BASE = {
 def _mix(a: str, b: str, k: float) -> str:
     """Mistura duas cores '#rrggbb' (k=0 → a, k=1 → b)."""
     va, vb = (int(a[i:i + 2], 16) for i in (1, 3, 5)), (int(b[i:i + 2], 16) for i in (1, 3, 5))
-    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(va, vb))
+    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(va, vb, strict=True))
 
 
 def com_cenario(c: dict) -> dict:

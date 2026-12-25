@@ -1369,6 +1369,15 @@ def cmd_git(args):
 
 @comando("jcode", "arquivo", "Abre um arquivo no JCode", "JShell")
 def cmd_jcode(args):
+    # Com opção, os argumentos vão intactos para o JCode validar (não viram caminho).
+    if any(a.startswith("-") and a != "-" and a not in ("--aqui", "--novo") for a in args):
+        if not JCODE.exists():
+            return erro(f"JCode não encontrado: {fmt(JCODE)}")
+        try:
+            return subprocess.run([sys.executable, str(JCODE), *args]).returncode
+        except KeyboardInterrupt:
+            return 130
+
     aqui = "--aqui" in args or "--novo" in args
     args = [a for a in args if a not in ("--aqui", "--novo")]
     if not args:  # sem arquivo: o JCode residente (idle) neste terminal
@@ -2929,5 +2938,25 @@ def main():
             MOTOR.fechar()
 
 
-if __name__ == "__main__":
+AJUDA_CLI = """Uso: jshell [-h] [-l | --login] [-i]
+  Sem opções abre o shell interativo. -l, --login e -i são aceitas (shell de login).
+  Os comandos internos aparecem com  help  dentro do JShell.
+"""
+
+
+def _cli(args) -> int:
+    opcoes = args[:args.index("--")] if "--" in args else args
+    if "-h" in opcoes or "--help" in opcoes:
+        print(AJUDA_CLI, end="")
+        return 0
+    for a in opcoes:
+        # -l, --login, -i (juntas ou não): quem abre um shell de login costuma passar
+        if a.startswith("-") and a != "-" and a != "--login" and not re.fullmatch(r"-[li]+", a):
+            print(f"jshell: opção desconhecida: {a} (veja jshell --help)", file=sys.stderr)
+            return 2
     main()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli(sys.argv[1:]))

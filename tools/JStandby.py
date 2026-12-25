@@ -14,6 +14,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -194,5 +195,23 @@ def main() -> int:
     return 0
 
 
+def _cli(args) -> int:
+    if "-h" in args or "--help" in args:
+        print('uso: tools/JStandby.py [-h]\nPainel de descanso para o TTY. q ou Esc sai.')
+        return 0
+    flags = [a for a in args if a.startswith("-") and a != "-"]
+    if flags:
+        print(f"JStandby: opção desconhecida: {flags[0]} (veja --help)", file=sys.stderr)
+        return 2
+    try:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise curses.error("sem terminal")
+        curses.setupterm()  # TERM ausente ou desconhecido falha aqui
+    except curses.error:
+        print("JStandby: precisa de um terminal interativo (confira também o TERM).", file=sys.stderr)
+        return 3
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_cli(sys.argv[1:]))
