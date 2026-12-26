@@ -32,7 +32,7 @@ from jcore.jmonitores import prender_na_uniao as _prender_na_uniao
 from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 
 try:
-    from Xlib import X, XK, display, error, protocol
+    from Xlib import X, XK, Xutil, display, error, protocol
 except ImportError as exc:
     print("JWM precisa do pacote Python python-xlib.", file=sys.stderr)
     print("No Void, procure com: xbps-query -Rs python3-xlib", file=sys.stderr)
@@ -161,6 +161,8 @@ class Client:
     geom: tuple[int, int, int, int] = (80, 80, 800, 600)
     border_hex: str = ""      # cor da borda neste instante (o fade parte dela)
     casa: Optional[tuple] = None  # (saída, x, y, w, h relativos): monitor que sumiu, para voltar quando religar
+    fixo: bool = False        # WM_NORMAL_HINTS com min == max: não estica nem entra no mosaico
+    antes_fs: Optional[tuple] = None  # (x, y, w, h) relativos ao monitor, antes da tela cheia
 
 
 @dataclass
@@ -185,6 +187,7 @@ class JWM:
         self.active_monitor = 0
         self._nomes_rect: dict[tuple, str] = {}        # retângulo -> nome da saída (última leitura RandR)
         self.mon_names: list[Optional[str]] = []       # nome de cada item de self.monitors
+        self._falhas_randr = 0                         # leituras seguidas que falharam (limita as novas tentativas)
         self.desk_monitor = 0   # índice do monitor primário: onde mora o JDesk
         self._outputs_sig: Optional[tuple] = None
         self._layout_proc: Optional[subprocess.Popen] = None
@@ -217,7 +220,7 @@ class JWM:
             "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST",
             "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_CURRENT_DESKTOP",
             "_NET_WM_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_WORKAREA", "_NET_CLOSE_WINDOW",
-            "_NET_WM_PID", "_NET_WM_STRUT", "_NET_WM_STRUT_PARTIAL", "UTF8_STRING",
+            "_NET_WM_PID", "_NET_WM_STRUT", "_NET_WM_STRUT_PARTIAL", "UTF8_STRING", "WM_NORMAL_HINTS",
         )}
         self.pix_focus = self._color(COLOR_FOCUS)
         self.pix_border = self._color(COLOR_BORDER)
@@ -378,14 +381,22 @@ class JWM:
         if jcrtc is None or self._randr_base is None:
             return None
         try:
-            return jcrtc.ler(self.dpy, self.root)
+            est = jcrtc.ler(self.dpy, self.root)
         except jcrtc.JCrtcErro:
             log.debug("Falha ao ler o RandR", exc_info=True)
             return None
+        self._falhas_randr = 0
+        return est
 
-    def _ler_monitores(self) -> tuple[list[tuple[int, int, int, int]], Optional[tuple[int, int, int, int]]]:
-        """(retângulos, primário). RandR direto (sem subprocess, sem re-sondar saídas); `xrandr` só sem RandR."""
-        self._nomes_rect = {}
+    def _reler_depois(self) -> None:
+        """A leitura falhou: tenta de novo em 1 s, no máximo 5 vezes (o próximo evento recomeça)."""
+        self._falhas_randr += 1
+        if self._falhas_randr <= 5:
+            self._monitores_em = time.monotonic() + 1.0
+
+    def _ler_monitores(self) -> tuple[Optional[list[tuple[int, int, int, int]]], Optional[tuple[int, int, int, int]]]:
+        """(retângulos, primário). RandR direto (sem subprocess, sem re-sondar saídas); `xrandr` só sem RandR.
+        Retângulos None: a leitura falhou e já havia uma boa, então não mexer em nada."""
         est = self._estado_randr()
         if est is not None:
             rects, prim, _ = est.monitores()
@@ -393,6 +404,10 @@ class JWM:
                 self._nomes_rect = {(s.x, s.y, s.w, s.h): s.nome
                                     for s in est.saidas if s.conectada and s.ativa}
                 return list(rects), prim
+        if any(self.mon_names):
+            self._reler_depois()
+            return None, None
+        self._nomes_rect = {}
         found: list[tuple[int, int, int, int]] = []
         primary: Optional[tuple[int, int, int, int]] = None
         try:
@@ -424,6 +439,8 @@ class JWM:
 
         O monitor "primário" é onde o JDesk fica; sem primário, o mais à esquerda."""
         found, primary = self._ler_monitores()
+        if found is None:
+            return
         if not found:
             found = [(0, 0, self.width, self.height)]
         novos = sorted(found, key=lambda r: (r[0], r[1]))
@@ -467,6 +484,8 @@ class JWM:
         if est is not None:
             ativas = tuple(sorted(s.nome for s in est.saidas if s.conectada and s.ativa and s.w and s.h))
             return est.monitores()[2], ativas
+        if jcrtc is not None and self._randr_base is not None:
+            return None     # não misturar com o xrandr: a assinatura anterior continua valendo
         try:
             result = subprocess.run(["xrandr", "--query"], capture_output=True, text=True,
                                     timeout=1.5, check=False)
@@ -502,6 +521,8 @@ class JWM:
             return
         sig = self._connected_signature()
         if sig is None:
+            if self._randr_base is not None:
+                self._reler_depois()
             return
         antes, self._outputs_sig = self._outputs_sig, sig
         if antes is None or sig == antes or not LAYOUT_SCRIPT.is_file():
@@ -697,17 +718,50 @@ class JWM:
         return title.strip().lower() in {"jrun", "run command", "executar comando"}
 
     def _geom(self, win) -> tuple[int, int, int, int]:
+        """Retângulo EXTERNO que a janela terá com a borda do JWM, mantendo o tamanho interno dela."""
         try:
             g = win.get_geometry()
             xy = self.root.translate_coords(win, 0, 0)
-            return int(xy.x), int(xy.y), max(MIN_W, int(g.width)), max(MIN_H, int(g.height))
+            bw = int(g.border_width)
+            return int(xy.x) - bw, int(xy.y) - bw, int(g.width) + 2 * BORDER, int(g.height) + 2 * BORDER
         except Exception:
             return (60, 60, max(MIN_W, self.width // 2), max(MIN_H, self.height // 2))
+
+    def _tamanho_fixo(self, win) -> Optional[tuple[int, int]]:
+        """(largura, altura) externas se o app declarou min == max; senão None."""
+        try:
+            h = win.get_wm_normal_hints()
+            pede = Xutil.PMinSize | Xutil.PMaxSize
+            if (h and h.flags & pede == pede and h.min_width == h.max_width > 0
+                    and h.min_height == h.max_height > 0):
+                return int(h.min_width) + 2 * BORDER, int(h.min_height) + 2 * BORDER
+        except Exception:
+            log.debug("WM_NORMAL_HINTS ilegível", exc_info=True)
+        return None
+
+    def _minimo(self, c: Client) -> tuple[int, int]:
+        return (1, 1) if c.fixo else (MIN_W, MIN_H)
+
+    def _atualizar_fixo(self, c: Client) -> None:
+        """O app mudou os WM_NORMAL_HINTS depois de gerenciado."""
+        fixo = self._tamanho_fixo(c.window)
+        c.fixo = fixo is not None
+        if fixo is None or c.fullscreen:
+            return
+        if not c.floating:
+            c.floating = True
+            c.geom = self._rect_novo(c.monitor, *fixo, True)
+        elif c.geom[2:] != fixo:
+            c.geom = (*c.geom[:2], *fixo)
+        else:
+            return
+        self.arrange()
 
     def manage(self, win, already_mapped: bool = False) -> None:
         wid = win.id
         if wid in self.clients:
-            if not already_mapped:
+            # De outro workspace: ignora o MapRequest; o switch_workspace mapeia quando ela for visível.
+            if not already_mapped and self.clients[wid].workspace == self.current_ws:
                 win.map()
             return
         try:
@@ -748,12 +802,16 @@ class JWM:
             if not dialogo and not already_mapped and self._lotado() and self._recusar(win, title or klass):
                 return
             novo_flutuante = ABRIR_FLUTUANTE and not already_mapped and not dialogo
+            fixo = self._tamanho_fixo(win)
+            if fixo:
+                geom = (*geom[:2], *fixo)
+            cheia = self.a["_NET_WM_STATE_FULLSCREEN"] in self._property_values(win, self.a["_NET_WM_STATE"])
             c = Client(window=win, wid=wid, title=title, wm_class=klass,
                        workspace=self.current_ws,
-                       floating=dialogo or novo_flutuante, dialog=dialogo, auto=novo_flutuante,
-                       monitor=monitor, geom=geom)
+                       floating=dialogo or novo_flutuante or bool(fixo), dialog=dialogo, auto=novo_flutuante,
+                       fixo=bool(fixo), fullscreen=cheia, monitor=monitor, geom=geom)
             if novo_flutuante:
-                c.geom = self._rect_novo(c.monitor)
+                c.geom = self._rect_novo(c.monitor, *geom[2:], c.fixo)
             elif c.floating:
                 mx, my, mw, mh = self._monitor_rect(c.monitor)
                 gx, gy, gw, gh = c.geom
@@ -764,6 +822,13 @@ class JWM:
                 if sem_posicao or gx + gw <= mx or gx >= mx + mw or gy + gh <= my or gy >= my + mh - bot:
                     gx, gy = mx + (mw - min(gw, mw)) // 2, my + (mh - bot - min(gh, mh - bot)) // 2
                 c.geom = (gx, gy, min(gw, mw), min(gh, max(MIN_H, mh - bot)))
+            if cheia:
+                # Geometria para quando sair; se o app já nasceu do tamanho do monitor, usa o padrão.
+                mx, my, mw, mh = self._monitor_rect(c.monitor)
+                x, y, w, h = c.geom
+                if not c.fixo and (w >= mw or h >= mh - self._bar_bottom(c.monitor)):
+                    x, y, w, h = self._rect_novo(c.monitor, mw * 3 // 5, mh * 2 // 3, False)
+                c.antes_fs = (x - mx, y - my, w, h)
             self.clients[wid] = c
             self.workspaces[self.current_ws].clients.append(wid)
             win.change_attributes(event_mask=(X.EnterWindowMask | X.FocusChangeMask | X.PropertyChangeMask))
@@ -817,12 +882,13 @@ class JWM:
         self._aviso_cheio()
         return True
 
-    def _rect_novo(self, monitor: int) -> tuple[int, int, int, int]:
-        """Retângulo de uma janela nova flutuante: 3/5 x 2/3 da área útil, centralizado, em cascata
-        (uma não esconde a outra exatamente)."""
+    def _rect_novo(self, monitor: int, pw: int, ph: int, fixo: bool) -> tuple[int, int, int, int]:
+        """Retângulo de uma janela nova flutuante: o tamanho pedido (limitado à área útil), centralizado,
+        em cascata (uma não esconde a outra exatamente)."""
         mx, my, mw, mh = self._monitor_rect(monitor)
         bot = self._bar_bottom(monitor)
-        w, h = min(mw, max(MIN_W, mw * 3 // 5)), min(mh - bot, max(MIN_H, (mh - bot) * 2 // 3))
+        mnw, mnh = (1, 1) if fixo else (MIN_W, MIN_H)
+        w, h = min(mw, max(mnw, pw)), min(mh - bot, max(mnh, ph))
         n = sum(1 for c in self._visible_clients() if c.floating and not c.dialog and c.monitor == monitor)
         d = (n % 6) * 30 - 75
         x = max(mx, min(mx + (mw - w) // 2 + d, mx + mw - w))
@@ -1081,8 +1147,9 @@ class JWM:
             if c.fullscreen or not c.floating:
                 continue
             x, y, w, h = c.geom
-            w = min(bx2 - bx1, max(MIN_W, w))
-            h = min(by2 - by1, max(MIN_H, h))
+            mnw, mnh = self._minimo(c)
+            w = min(bx2 - bx1, max(mnw, w))
+            h = min(by2 - by1, max(mnh, h))
             x = max(bx1, min(x, bx2 - w))
             toca_jdesk = (self.desktop_id is not None or self.bar_solo) and x < m0x + m0w and x + w > m0x
             bot0 = self._bar_bottom(self.desk_monitor)
@@ -1122,12 +1189,20 @@ class JWM:
         self._update_client_list()
         self.dpy.flush()
 
+        # Outra janela entrou em tela cheia (ou a ativa foi parar atrás de uma): o teclado vai junto.
+        a = self.clients.get(self.active)
+        if a is not None and a.workspace == self.current_ws and not a.fullscreen:
+            cheia = self._tampada(a)
+            if cheia is not None:
+                self.focus(cheia.wid)
+
     def _place(self, c: Client, x: int, y: int, w: int, h: int, border: int = BORDER) -> None:
         """(x, y, w, h) é o retângulo EXTERNO da janela, borda incluída.
 
         No X11 width/height são o tamanho interno e a borda é somada por fora; sem descontar
         2*border aqui, toda janela passaria da área que recebeu (alguns pixels à direita/embaixo)."""
-        w, h = max(MIN_W, int(w)), max(MIN_H, int(h))
+        mnw, mnh = self._minimo(c)
+        w, h = max(mnw, int(w)), max(mnh, int(h))
         iw, ih = max(1, w - 2 * border), max(1, h - 2 * border)
         try:
             # _place: tira o border_pixel do configure e pinta depois
@@ -1201,7 +1276,25 @@ class JWM:
             pass
 
 
+    def _tampada(self, c: Client) -> Optional[Client]:
+        """A janela em tela cheia que esconde `c`, se houver. Flutuante comum fica por cima."""
+        if c.floating and not c.fullscreen:
+            return None
+        return next((o for o in self._visible_clients()
+                     if o is not c and o.fullscreen and o.monitor == c.monitor), None)
+
+    def _mais_recente(self) -> Optional[int]:
+        """A janela visível usada há menos tempo neste workspace."""
+        ids = [w for w in self.workspaces[self.current_ws].clients if w in self.clients]
+        ordem = [w for w in ids if w not in self.mru] + [w for w in self.mru if w in ids]
+        return next((w for w in reversed(ordem) if not self._tampada(self.clients[w])),
+                    ordem[-1] if ordem else None)
+
     def focus(self, wid: Optional[int]) -> None:
+        alvo = self.clients.get(wid)
+        if alvo is not None and alvo.workspace == self.current_ws:
+            while (cheia := self._tampada(alvo)) is not None:     # a tela cheia sai antes
+                self._set_fullscreen(cheia, False)
         old_wid = self.active
         old = self.clients.get(old_wid) if old_wid is not None else None
 
@@ -1316,6 +1409,7 @@ class JWM:
         tree = self.workspaces[self.current_ws].trees.get(c.monitor)
         if c not in tile or tree is None:
             return
+        c.casa = None
         if tree.mover(c.wid, direction):         # regra estilo Sway (jtile.Arvore.mover)
             self.arrange()
             self.focus(c.wid)
@@ -1331,8 +1425,9 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
-        if c.fullscreen:
+        if c.fullscreen or c.fixo:
             return
+        c.casa = None
         if c.floating:
             c.auto = False
             x, y, w, h = c.geom
@@ -1354,9 +1449,10 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
-        if c.fullscreen:          # tela cheia travada: só Super+F sai
+        if c.fullscreen or c.fixo:  # tela cheia travada (só Super+F sai); tamanho fixo não vira mosaico
             return
         c.auto = False
+        c.casa = None
         if not c.floating:
             # Retângulo confortável centralizado no monitor da janela ativa.
             mx, my, mw, mh = self._monitor_rect(c.monitor)
@@ -1373,7 +1469,20 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
-        c.fullscreen = not c.fullscreen
+        self._set_fullscreen(c, not c.fullscreen)
+
+    def _set_fullscreen(self, c: Client, quer: bool) -> None:
+        if quer == c.fullscreen:
+            return
+        mx, my = self._monitor_rect(c.monitor)[:2]
+        if quer:
+            x, y, w, h = c.geom
+            c.antes_fs = (x - mx, y - my, w, h)
+        elif c.antes_fs:
+            x, y, w, h = c.antes_fs
+            c.geom = (mx + x, my + y, w, h)
+            c.antes_fs = None
+        c.fullscreen = quer
         self._set_fs_state(c)
         self.arrange()
 
@@ -1400,7 +1509,7 @@ class JWM:
                     pass
         self.active = None
         self.arrange()
-        self.focus(ws.clients[-1] if ws.clients else None)
+        self.focus(self._mais_recente())
 
     def send_to_workspace(self, idx: int) -> None:
         if self.active not in self.clients:
@@ -1409,6 +1518,7 @@ class JWM:
         old_ws = c.workspace
         if old_ws == idx:
             return
+        c.casa = None
         if c.wid in self.workspaces[old_ws].clients:
             self.workspaces[old_ws].clients.remove(c.wid)
         c.workspace = idx
@@ -1469,9 +1579,11 @@ class JWM:
             log.error("JRun.py não encontrado em %s", APP_DIR)
 
     def close_active(self) -> None:
-        if self.active not in self.clients:
-            return
-        c = self.clients[self.active]
+        if self.active in self.clients:
+            self.close_window(self.clients[self.active])
+
+    def close_window(self, c: Client) -> None:
+        """Pede para fechar esta janela, em qualquer workspace, sem mexer no foco."""
         try:
             protocols = c.window.get_wm_protocols() or []
             if self.a["WM_DELETE_WINDOW"] in protocols:
@@ -1500,7 +1612,7 @@ class JWM:
         self._update_client_list()
         self.arrange()
         if self.active is None:
-            self.focus_step(1)
+            self.focus(self._mais_recente())
 
     def request_quit(self) -> None:
         script = Path(__file__).resolve().parent / "jbye.py"
@@ -1617,7 +1729,7 @@ class JWM:
         if self.active not in self.clients:
             return
         c = self.clients[self.active]
-        if not c.floating:
+        if not c.floating or c.fullscreen:
             return
         c.auto = False
         c.casa = None
@@ -1674,7 +1786,7 @@ class JWM:
                 self.monitors)
             c.monitor = self._monitor_for_point(c.geom[0] + sw // 2, c.geom[1] + sh // 2)
             self.active_monitor = c.monitor
-        else:
+        elif not c.fixo:
             c.geom = (sx, sy, max(MIN_W, sw + dx), max(MIN_H, sh + dy))
         self._place(c, *c.geom)
 
@@ -1712,8 +1824,7 @@ class JWM:
                 self.focus(wid)
         elif typ == self.a["_NET_CLOSE_WINDOW"]:
             if wid in self.clients:
-                self.focus(wid)
-                self.close_active()
+                self.close_window(self.clients[wid])
         elif typ == self.a["_NET_CURRENT_DESKTOP"] and data:
             self.switch_workspace(int(data[0]))
         elif typ == self.a["_NET_WM_STATE"] and wid in self.clients:
@@ -1723,18 +1834,17 @@ class JWM:
             atoms = data[1:3]
             if self.a["_NET_WM_STATE_FULLSCREEN"] in atoms:
                 want = (action == 1) or (action == 2 and not c.fullscreen)
-                c.fullscreen = want
-                self._set_fs_state(c)
-                self.arrange()
+                self._set_fullscreen(c, want)
 
     def _confirmar_geom(self, c: Client) -> None:
         """ConfigureNotify sintético (ICCCM): diz ao app onde a janela realmente está."""
         x, y, w, h = c.geom
+        bw = 0 if c.fullscreen else BORDER
         try:
             ev = protocol.event.ConfigureNotify(
                 window=c.window, event=c.window, x=x, y=y,
-                width=max(1, w - 2 * BORDER), height=max(1, h - 2 * BORDER),
-                border_width=BORDER, above_sibling=X.NONE, override=False)
+                width=max(1, w - 2 * bw), height=max(1, h - 2 * bw),
+                border_width=bw, above_sibling=X.NONE, override=False)
             c.window.send_event(ev, event_mask=X.StructureNotifyMask, propagate=False)
         except error.BadWindow:
             pass
@@ -1758,20 +1868,29 @@ class JWM:
             except error.BadWindow:
                 pass
             return
-        if c.floating and c.auto:
-            # Posicionada pelo JWM: o app (ex.: Firefox restaurando a posição da sessão) não manda mais.
-            # Mexer na janela (arrastar, Super+setas, redimensionar, Super+Espaço) devolve o controle ao app.
-            if not c.ign:
-                log.info("ignorando pedido de posição/tamanho de '%s' (%s)", c.title or c.wm_class, values)
-            c.ign += 1
+        if c.fullscreen:
             self._confirmar_geom(c)
             return
         if c.floating:
             x, y, w, h = c.geom
-            c.geom = (values.get("x", x), values.get("y", y),
-                      max(MIN_W, values.get("width", w)), max(MIN_H, values.get("height", h)))
-            c.monitor = self._monitor_for_point(c.geom[0] + c.geom[2] // 2,
-                                                c.geom[1] + c.geom[3] // 2)
+            if not c.auto:
+                x, y = values.get("x", x), values.get("y", y)
+            elif "x" in values or "y" in values:
+                # Posicionada pelo JWM (ex.: Firefox restaurando a posição da sessão): só o tamanho vale.
+                # Mexer na janela (arrastar, Super+setas, redimensionar, Super+Espaço) devolve o controle.
+                if not c.ign:
+                    log.info("ignorando pedido de posição de '%s' (%s)", c.title or c.wm_class, values)
+                c.ign += 1
+            mnw, mnh = self._minimo(c)
+            if "width" in values:       # o app fala em tamanho interno; c.geom é externo
+                w = max(mnw, values["width"] + 2 * BORDER)
+            if "height" in values:
+                h = max(mnh, values["height"] + 2 * BORDER)
+            c.geom = (x, y, w, h)
+            c.monitor = self._monitor_for_point(x + w // 2, y + h // 2)
+            self.arrange()
+            self._confirmar_geom(c)     # geometria igual não gera ConfigureNotify do servidor
+            return
         self.arrange()
 
     def _handle(self, ev) -> None:
@@ -1825,6 +1944,8 @@ class JWM:
             if wid in self.clients and ev.atom in (self.a["WM_NAME"], self.a["_NET_WM_NAME"], self.a["WM_CLASS"]):
                 c = self.clients[wid]
                 c.title, c.wm_class = self._title(c.window), self._class(c.window)
+            elif wid in self.clients and ev.atom == self.a["WM_NORMAL_HINTS"]:
+                self._atualizar_fixo(self.clients[wid])
         elif ev.type == X.ClientMessage:
             self._client_message(ev)
         elif ev.type == X.ConfigureNotify and ev.window.id == self.root.id:
