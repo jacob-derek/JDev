@@ -85,6 +85,12 @@ class TestePlanejar(unittest.TestCase):
         cfg["saidas"]["DP-1"] = {"ativa": True, "modo": "1024x768", "x": 5000, "y": 0}
         self.assertEqual(jcrtc.passos_de(jcrtc.planejar(cfg, estado()), estado()), [])
 
+    def test_saida_ativa_mas_desconectada_recusa_para_nao_apagar_monitor(self):
+        est = estado()
+        est.por_nome("HDMI-1").conectada = False
+        with self.assertRaisesRegex(jcrtc.JCrtcRecusa, "HDMI-1.*desconectada.*ativa"):
+            jcrtc.planejar(cfg_igual(), est)
+
     def test_modo_criado_tem_prioridade_e_modo_desconhecido_vira_auto(self):
         est = estado()
         s = est.por_nome("VGA-1")

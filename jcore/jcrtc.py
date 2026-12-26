@@ -583,12 +583,20 @@ def _atribuir_crtcs(alvos: list[Alvo], conect: dict[str, Saida], est: Estado) ->
 
 def planejar(cfg: dict, est: Estado) -> Plano:
     """Config + estado -> Plano. Puro. Mesma semantica do montar_args do JScreens:
-    - saida da config que nao esta conectada: ignorada
+    - saida da config que nao esta conectada: ignorada, salvo se ela ainda estiver ativa num CRTC;
+      nesse caso recusa, porque o RandR pode estar no meio de um handshake e desligar o CRTC
+      apagaria um monitor que a config manda manter ligado
     - conectada fora da config: vai para a direita, no modo automatico
     - posicoes deslocadas para o canto 0x0; primaria respeitada; saida marcada inativa e desligada
     Recusa (JCrtcRecusa) se nao sobrar nenhum monitor ligado."""
     conect = {s.nome: s for s in est.saidas if s.conectada}
     cfg_s = cfg.get("saidas", {})
+    for nome, e in cfg_s.items():
+        s = est.por_nome(nome)
+        if e.get("ativa", True) and nome not in conect and s is not None and s.ativa and s.xcrtc:
+            raise JCrtcRecusa(
+                f"{nome} aparece desconectada mas ainda esta ativa no CRTC {s.xcrtc}; "
+                "nada foi alterado para nao apagar um monitor que a config manda manter ligado")
     ativos = [(n, e) for n, e in cfg_s.items() if n in conect and e.get("ativa", True)]
     extras = [n for n in conect if n not in cfg_s]
     if not ativos and not extras:

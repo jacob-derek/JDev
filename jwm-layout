@@ -60,7 +60,16 @@ if [ -f "$SCREENS_CFG" ] && [ -n "$JSCREENS" ] && command -v python3 >/dev/null 
         SCREENS_OK=1
         logar "JScreens aplicou $SCREENS_CFG"
     else
-        logar "JScreens falhou; usando a disposicao padrao"
+        # Na subida da sessao o HDMI pode ainda estar em handshake: o RandR le a saida como
+        # desconectada mesmo com o CRTC ativo. Espera um pouco e tenta a config salva de novo
+        # antes de cair no layout padrao.
+        sleep 1
+        if python3 "$JSCREENS" --apply >>"$LOG" 2>&1; then
+            SCREENS_OK=1
+            logar "JScreens aplicou $SCREENS_CFG na segunda tentativa"
+        else
+            logar "JScreens falhou; usando a disposicao padrao"
+        fi
     fi
 fi
 
