@@ -51,8 +51,27 @@ except ImportError:
     from types import SimpleNamespace as _NS
     _T = _NS(PANE_BG="#1a1b26", BORDER="#56566e", FOCUS="#b04a67", FLOAT="#e0af68", MODE="#9ece6a",
              GAP=8, OUTER_GAP=8, BAR_H=44, BORDER_W=2)
-LOG_PATH = Path.home() / ".cache" / "jwm.log"
+LOG_PATH = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jwm.log"
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+LOG_LIMITE = 1_000_000   # bytes; jwm.log + jwm.log.1 ficam em ~2 MB
+
+
+def _girar_log() -> None:
+    """Passou do teto: a cauda vai para jwm.log.1 e o jwm.log é zerado NO LUGAR. Não renomeia porque o
+    JDesk, a JBar e os apps abertos seguem com o arquivo aberto em append e continuariam no .1."""
+    try:
+        if LOG_PATH.stat().st_size <= LOG_LIMITE:
+            return
+        with open(LOG_PATH, "rb") as f:
+            f.seek(-LOG_LIMITE, os.SEEK_END)
+            cauda = f.read(LOG_LIMITE)
+        LOG_PATH.with_name(LOG_PATH.name + ".1").write_bytes(cauda)
+        os.truncate(LOG_PATH, 0)
+    except OSError:
+        pass
+
+
+_girar_log()
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -954,7 +973,7 @@ class JWM:
             importlib.reload(_T)
         except Exception:
             log.exception("Falha ao recarregar o jtheme")
-            self._avisar("JWM", "Não consegui recarregar o tema (veja ~/.cache/jwm.log).")
+            self._avisar("JWM", f"Não consegui recarregar o tema (veja {LOG_PATH}).")
             return
         COLOR_BG, COLOR_BORDER, COLOR_FOCUS = _T.PANE_BG, _T.BORDER, _T.FOCUS
         COLOR_FLOAT, COLOR_MODE = _T.FLOAT, _T.MODE
@@ -2003,6 +2022,7 @@ class JWM:
                 self._tick_recarga()
                 now = time.monotonic()
                 if now >= next_filhos:
+                    _girar_log()   # só aqui e na subida: nunca durante o encerramento
                     try:
                         self._check_solo_bar()
                         self._check_desktop()

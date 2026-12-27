@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -310,6 +311,9 @@ class App:
         self.dpy = None                  # conexao do jcrtc (aberta na primeira leitura)
         self.brilhos: dict[str, int] = {}
         self._brilho_job = None
+        self._fila = ThreadPoolExecutor(max_workers=1)   # xrandr fora da thread da Tk, um de cada vez
+        self._leitura = 0                                # só a leitura de brilho mais nova vale
+        self._mexidos: dict[str, int] = {}               # mexidos no slider enquanto a leitura rodava
         self.aqui = _AQUI
         self._montar()
         self.recarregar()
@@ -426,7 +430,7 @@ class App:
             erro = None
         except jcrtc.JCrtcErro as exc:
             self.saidas, erro = [], str(exc)
-        self.brilhos = {s.nome: s.brilho for s in jbrilho.listar()} if self.saidas else {}
+        self._ler_brilhos()
         self.est = {}
         for s in self.saidas:
             modo = s.modo or next(iter(s.modos), None)
@@ -438,6 +442,36 @@ class App:
                    else (f"JCRTC falhou: {erro}" if erro else "nenhum monitor conectado"))
         self._painel()
         self.desenhar()
+
+    def _fundo(self, func, *args, depois=None):
+        """Roda `func` na fila do xrandr; `depois(resultado)` volta na thread da Tk (que só consulta)."""
+        futuro = self._fila.submit(func, *args)
+
+        def checar():
+            if not futuro.done():
+                self.root.after(30, checar)
+            elif depois is not None:
+                depois(futuro.result())
+
+        if depois is not None:
+            self.root.after(30, checar)
+
+    def _ler_brilhos(self):
+        self._leitura += 1
+        self._mexidos.clear()
+        if not self.saidas:
+            self.brilhos = {}
+            return
+        vez = self._leitura
+
+        def chegou(saidas):
+            if vez != self._leitura:
+                return
+            self.brilhos = {s.nome: s.brilho for s in saidas}
+            self.brilhos.update({n: v for n, v in self._mexidos.items() if n in self.brilhos})
+            self._painel_brilho()
+
+        self._fundo(jbrilho.listar, depois=chegou)
 
     def carregar_salvo(self):
         cfg = carregar_config()
@@ -531,10 +565,7 @@ class App:
             return
         e = self.est[n]
         self.titulo.configure(text=n)
-        # so da para ajustar o brilho de uma saida que ja esta ligada no X
-        self.s_brilho.configure(state="normal" if n in self.brilhos else "disabled")
-        if n in self.brilhos:
-            self.v_brilho.set(self.brilhos[n])
+        self._painel_brilho()
         self.v_ativa.set(e["ativa"])
         self.v_prim.set(e["primaria"])
         self.v_rot.set(e["rotacao"])
@@ -553,6 +584,13 @@ class App:
         taxas = sorted((s.modos.get(e["modo"], []) if s else []), reverse=True)
         self._preencher(self.m_taxa, self.v_taxa, [f"{t:g}" for t in taxas], self._escolher_taxa)
         self.v_taxa.set(f'{e["taxa"]:g}' if e["taxa"] else "")
+
+    def _painel_brilho(self):
+        # so da para ajustar o brilho de uma saida que ja esta ligada no X
+        n = self.sel
+        self.s_brilho.configure(state="normal" if n in self.brilhos else "disabled")
+        if n in self.brilhos:
+            self.v_brilho.set(self.brilhos[n])
 
     def _preencher(self, om, var, valores, cmd):
         menu = om["menu"]
@@ -614,14 +652,15 @@ class App:
         nome, v = self.sel, self.v_brilho.get()
         if nome not in self.brilhos or v == self.brilhos[nome]:
             return
-        self.brilhos[nome] = v
+        self.brilhos[nome] = self._mexidos[nome] = v
         if self._brilho_job is not None:
             self.root.after_cancel(self._brilho_job)
         self._brilho_job = self.root.after(150, self._aplicar_brilho, nome, v)
 
     def _aplicar_brilho(self, nome, v):
         self._brilho_job = None
-        self.dizer(f"{nome}: brilho {v}%" if jbrilho.aplicar(nome, v) else f"{nome}: o xrandr recusou o brilho")
+        self._fundo(jbrilho.aplicar, nome, v, depois=lambda ok: self.dizer(
+            f"{nome}: brilho {v}%" if ok else f"{nome}: o xrandr recusou o brilho"))
 
     def _alinhar(self, como):
         if self.sel is None:
@@ -718,7 +757,7 @@ class App:
         if res.avisos:
             self.dizer("; ".join(res.avisos))
         self._wallpaper()
-        self.root.after(300, jbrilho.restaurar)      # trocar de modo pode zerar a gama
+        self.root.after(300, lambda: self._fundo(jbrilho.restaurar))   # trocar de modo pode zerar a gama
         self.root.after(400, self.recarregar)
         self._confirmar(res.foto, cfg if salvar else None)
 

@@ -604,6 +604,12 @@ def _atribuir_crtcs(alvos: list[Alvo], conect: dict[str, Saida], est: Estado) ->
         usados.add(a.crtc)
 
 
+def _exigir(valor, tipo: type, nome: str) -> None:
+    if not isinstance(valor, tipo):
+        raise JCrtcRecusa(f"entrada invalida: {nome} deve ser um {tipo.__name__} "
+                          f"(veio {type(valor).__name__}); nada foi alterado")
+
+
 def validar_config(cfg) -> None:
     """Recusa (JCrtcRecusa) config com tipos errados. Campos ausentes continuam valendo o padrao."""
     def recusa(onde: str, esperado: str, veio) -> None:
@@ -626,7 +632,8 @@ def validar_config(cfg) -> None:
         for k in ("x", "y"):
             if k in e and not numero(e[k], -100000, 100000):
                 recusa(f"{nome}.{k}", "um numero entre -100000 e 100000", e[k])
-        if e.get("modo") is not None and not isinstance(e["modo"], str):
+        modo = e.get("modo")
+        if modo is not None and not (isinstance(modo, str) and re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", modo)):
             recusa(f"{nome}.modo", 'um texto como "1600x900" ou null', e["modo"])
         if e.get("taxa") is not None and not numero(e["taxa"], 0, 1000):
             recusa(f"{nome}.taxa", "um numero entre 0 e 1000 ou null", e["taxa"])
@@ -643,6 +650,7 @@ def planejar(cfg: dict, est: Estado) -> Plano:
     - posicoes deslocadas para o canto 0x0; primaria respeitada; saida marcada inativa e desligada
     Recusa (JCrtcRecusa) se nao sobrar nenhum monitor ligado."""
     validar_config(cfg)
+    _exigir(est, Estado, "o estado")
     conect = {s.nome: s for s in est.saidas if s.conectada}
     cfg_s = cfg.get("saidas", {})
     for nome, e in cfg_s.items():
@@ -732,12 +740,14 @@ def _tela_mm(w: int, h: int, dpi: float) -> tuple[int, int]:
     return round(25.4 * w / dpi), round(25.4 * h / dpi)
 
 
-def passos_de(plano: Plano, est: Estado) -> list[tuple]:
+def passos_de(plano: Plano, est: Estado | None = None) -> list[tuple]:
     """Lista ordenada de passos para ir de `est` ao plano. Puro.
     Ordem pensada para nunca ficar sem monitor: cresce a tela primeiro (se precisar), configura os CRTCs
     alvo, so depois desliga o que sobrou e por fim encolhe a tela. Passos:
       ("tela", w, h, mm_w, mm_h) | ("crtc", crtc, xids, x, y, modo_id, rot_bits) | ("desativar", crtc)
       | ("primaria", xid)"""
+    _exigir(plano, Plano, "o plano")
+    _exigir(est, Estado, "o estado")
     W, H = plano.tela
     inter = (max(W, est.tela[0]), max(H, est.tela[1]))
     out: list[tuple] = []
