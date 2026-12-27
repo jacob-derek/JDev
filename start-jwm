@@ -20,13 +20,29 @@ if [ ! -f "$HERE/jwm-session" ] && [ -f "$HOME/JDev/jwm-session" ]; then
     HERE=$HOME/JDev
 fi
 
-# Uso: jwm [--no-ui]    --no-ui (ou --no-jdesk): só o gerenciador de janelas, sem JDesk e sem JBar.
-case "${1:-}" in
-    -h|--help)
-        echo "uso: $(basename -- "$0") [--no-ui]"
-        echo "  --no-ui   sobe só o JWM: sem JDesk e sem JBar (sistema liso; o wallpaper aparece inteiro)"
-        exit 0 ;;
-esac
+# Uso: jwm [--desk | --bare]     sem opção: tudo menos o JDesk (--no-ui e --no-jdesk são apelidos).
+uso() {
+    echo "uso: $(basename -- "$0") [--desk | --bare]"
+    echo "  (sem opção)  tudo menos o JDesk: JWM, JBar, compositor, wallpaper e extras"
+    echo "  --desk       como o padrão, com o JDesk de fundo (a JBar é a dele)"
+    echo "  --bare       só o JWM e o essencial: teclado, monitores, wallpaper, cursor e brilho"
+    echo "  --no-ui, --no-jdesk   apelidos do modo padrão (compatibilidade)"
+}
+# Valida tudo antes de subir o X: opção errada não pode abrir (nem meio abrir) uma sessão.
+MODO=
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) uso; exit 0 ;;
+        --desk) novo=desk ;;
+        --bare) novo=bare ;;
+        --no-ui|--no-jdesk) novo=padrao ;;
+        *) echo "JWM: opção desconhecida: $arg" >&2; uso >&2; exit 2 ;;
+    esac
+    if [ -n "$MODO" ] && [ "$MODO" != "$novo" ]; then
+        echo "JWM: opções de modo incompatíveis: $*" >&2; uso >&2; exit 2
+    fi
+    MODO=$novo
+done
 
 if ! command -v startx >/dev/null 2>&1; then
     echo "JWM: startx não encontrado. Instale Xorg e xinit." >&2

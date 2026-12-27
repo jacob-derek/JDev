@@ -162,10 +162,11 @@ class DpyFalso:
 
 class TesteExecutar(unittest.TestCase):
     def setUp(self):
-        self._ler = jcrtc.ler
+        self._ler, self._dmt = jcrtc.ler, jcrtc._quer_vga_dmt
+        jcrtc._quer_vga_dmt = lambda *a: False      # aqui se testa a execução, não a criação de modos
 
     def tearDown(self):
-        jcrtc.ler = self._ler
+        jcrtc.ler, jcrtc._quer_vga_dmt = self._ler, self._dmt
 
     def test_aplicar_ok_trava_executa_e_destrava(self):
         est, dpy = estado(), DpyFalso()
@@ -268,7 +269,9 @@ class TesteGarantirModos(unittest.TestCase):
 
     def test_so_pede_modo_que_o_monitor_nao_anuncia(self):
         est = estado()
-        self.assertEqual(jcrtc.modos_a_criar(cfg_igual(), est), [])
+        cfg = cfg_igual()
+        cfg["saidas"]["VGA-1"]["ativa"] = False
+        self.assertEqual(jcrtc.modos_a_criar(cfg, est), [])
         self.assertEqual(jcrtc.modos_a_criar(cfg_vga_720(), est), [("VGA-1", "1280x720", 1280, 720, 60)])
 
     def test_cria_e_liga_a_saida(self):
@@ -326,6 +329,15 @@ class TesteGarantirModos(unittest.TestCase):
         crtc_vga = next(p for p in r.passos if p[0] == "crtc" and p[1] == 200)
         self.assertEqual(crtc_vga[5], 77)                                    # CRTC do VGA passa ao modo criado
         self.assertEqual(r.passos[0][:3], ("crtc", 200, (100,)))
+
+
+class TesteVgaDmt(unittest.TestCase):
+    def test_taxa_salva_abaixo_de_60_tambem_usa_o_tempo_vesa(self):
+        self.assertTrue(jcrtc._quer_vga_dmt("VGA-1", "1600x900", 57.89))
+        self.assertFalse(jcrtc._quer_vga_dmt("VGA-1", "1600x900", 75.0))
+
+    def test_vga_1600x900_cria_o_tempo_vesa_mesmo_com_modo_anunciado(self):
+        self.assertEqual(jcrtc.modos_a_criar(cfg_igual(), estado()), [("VGA-1", "1600x900", 1600, 900, 60)])
 
 
 if __name__ == "__main__":

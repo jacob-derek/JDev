@@ -39,11 +39,12 @@ Há também ferramentas opcionais em `tools/`, como JSlides e JPlayer. Elas têm
 
 ## Como eu uso
 
-No meu dia a dia, inicio a sessão completa pelo TTY. Quando quero só o gerenciador de janelas, uso `--no-ui`; esse modo não inicia o JDesk nem a JBar. Cada pessoa pode escolher o fluxo que funciona melhor para si.
+Inicio a sessão pelo TTY. O modo padrão sobe tudo menos o JDesk (JWM, JBar, compositor e extras). Com `--desk`, o JDesk entra como fundo; com `--bare`, sobem só o gerenciador de janelas e o essencial de teclado e tela. Os antigos `--no-ui` e `--no-jdesk` continuam valendo como apelidos do padrão.
 
 ```bash
-~/JDev/start-jwm
-~/JDev/start-jwm --no-ui
+~/JDev/start-jwm          # padrão
+~/JDev/start-jwm --desk   # com o JDesk
+~/JDev/start-jwm --bare   # só o essencial
 ```
 
 ## Instalação e início
@@ -63,10 +64,11 @@ Inicie a partir de um TTY, fora de uma sessão X já aberta:
 ~/JDev/start-jwm
 ```
 
-Para iniciar somente o JWM:
+Para iniciar com o JDesk de fundo, ou somente o essencial:
 
 ```bash
-~/JDev/start-jwm --no-ui
+~/JDev/start-jwm --desk
+~/JDev/start-jwm --bare
 ```
 
 O projeto usa Python 3.10 ou mais recente. `tkinter` vem do sistema. Picom e xwallpaper são opcionais; sem eles, alguns efeitos visuais e o wallpaper configurado não ficam disponíveis. As ferramentas opcionais têm dependências separadas em `requirements-tools.txt`.
@@ -119,7 +121,7 @@ O JDesk monta os painéis e a JBar apresenta controles e estado do ambiente. O J
 
 ## Estado atual
 
-O JDev é desenvolvido para meu uso e muda conforme eu uso. O caminho principal é Linux/X11; não trato outras plataformas como suportadas. O modo `--no-ui` tem menos componentes em execução. Dependências opcionais podem retirar recursos, e configurações de monitores, fontes, compositor e pacotes variam de máquina para máquina.
+O JDev é desenvolvido para meu uso e muda conforme eu uso. O caminho principal é Linux/X11; não trato outras plataformas como suportadas. O modo `--bare` tem menos componentes em execução. Dependências opcionais podem retirar recursos, e configurações de monitores, fontes, compositor e pacotes variam de máquina para máquina.
 
 Algumas partes foram feitas com ajuda de IA. A direção do projeto, as escolhas de interface, o gosto, os testes no meu ambiente e as decisões sobre o que entra continuam sendo meus.
 
@@ -135,7 +137,8 @@ Há também um script para abrir o JWM em uma sessão Xephyr:
 
 ```bash
 scripts/xephyr-test.sh
-scripts/xephyr-test.sh --no-ui
+scripts/xephyr-test.sh --desk
+scripts/xephyr-test.sh --bare
 ```
 
 Esse caminho depende de Xephyr e de um ambiente gráfico X11. Eu testo principalmente no meu Void Linux/X11.

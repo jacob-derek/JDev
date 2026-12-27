@@ -491,7 +491,14 @@ def rodar(rapido: bool = False, sem_borda: bool = False, pos: str | None = None,
     ciclo = ciclo or (10.0 if rapido else 60.0)
     atualizar_tema()
     estado = Estado(timer)
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if not str(exc).startswith(("no display name", "couldn't connect to display")):
+            raise
+        print("jrelogio: sem interface gráfica (DISPLAY ausente ou inacessível). Use --terminal.",
+              file=sys.stderr)
+        return 3
     root.title("JRelógio")
     root.minsize(304, 376)
     root.geometry("456x564")

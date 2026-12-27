@@ -1,8 +1,9 @@
 #!/bin/sh
 # Testa o JWM dentro de uma janela (Xephyr), sem arriscar a sessão real.
 #
-#   scripts/xephyr-test.sh              JWM completo (JDesk + JBar)
-#   scripts/xephyr-test.sh --no-ui      só o gerenciador de janelas
+#   scripts/xephyr-test.sh              padrão: JWM + JBar, sem JDesk
+#   scripts/xephyr-test.sh --desk       com o JDesk de fundo
+#   scripts/xephyr-test.sh --bare       só o gerenciador de janelas
 #
 # Precisa de: Xephyr (Void: xbps-install xorg-server-xephyr) e python-xlib.
 # Rode de dentro de uma sessão X. Feche a janela do Xephyr para encerrar tudo.

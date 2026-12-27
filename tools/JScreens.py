@@ -8,7 +8,8 @@ JScreens - organiza os monitores com o mouse e salva a disposicao.
     python3 JScreens.py --save     salva a disposicao atual como padrao
 
 Config: ~/.config/jdev/screens.json (JSCREENS_CONFIG muda o caminho)
-Motor: jcrtc (RandR direto pelo python-xlib). Nenhum subprocess de xrandr/cvt em nenhum caminho.
+Motor: jcrtc (RandR direto pelo python-xlib). Disposicao sem subprocess de xrandr/cvt; so o brilho
+(jcore/jbrilho.py, apenas na janela) chama o xrandr.
 Teclas na janela: setas movem o monitor (10 px; Shift 100 px), Tab troca de monitor, Esc fecha.
 
 Vive em tools/ (ferramenta). A parte de cima do arquivo (encaixar, juntar, alinhar...) nao usa Tk: tem testes em tests/.
@@ -29,6 +30,7 @@ for _p in (_AQUI, _AQUI.parent):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 
+import jcore.jbrilho as jbrilho  # noqa: E402  (brilho por saida, via gama do xrandr)
 import jcore.jcrtc as jcrtc  # noqa: E402  (motor RandR; fica na raiz do JDev)
 
 ROTACOES = ("normal", "left", "right", "inverted")
@@ -290,8 +292,8 @@ class App:
         self.root = tk.Tk()
         self.root.title("JScreens")
         self.root.configure(bg=self.c["bg"])
-        self.root.geometry("900x560")
-        self.root.minsize(760, 480)
+        self.root.geometry("900x620")
+        self.root.minsize(760, 540)
         tam = int(os.environ.get("JSCREENS_FONT", "12"))
         fams = set(tkfont.families())
         fam = next((f for f in ("Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono") if f in fams),
@@ -306,6 +308,8 @@ class App:
         self.desloc = (0.0, 0.0)
         self.arrasto: tuple[str, float, float] | None = None
         self.dpy = None                  # conexao do jcrtc (aberta na primeira leitura)
+        self.brilhos: dict[str, int] = {}
+        self._brilho_job = None
         self.aqui = _AQUI
         self._montar()
         self.recarregar()
@@ -362,6 +366,16 @@ class App:
         for txt, como in (("Inicio", "inicio"), ("Centro", "centro"), ("Fim", "fim")):
             tk.Button(al, text=txt, command=lambda k=como: self._alinhar(k), **self._bt()).pack(side="left", padx=(0, 6))
 
+        luz = tk.Frame(self.root, bg=c["bg"])
+        luz.pack(fill="x", padx=14)
+        tk.Label(luz, text="Brilho (%)", bg=c["bg"], fg=c["dim"], font=self.f).pack(side="left")
+        self.v_brilho = tk.IntVar(value=jbrilho.MAXIMO)
+        self.s_brilho = tk.Scale(luz, variable=self.v_brilho, from_=jbrilho.MINIMO, to=jbrilho.MAXIMO,
+                                 orient="horizontal", command=self._mudou_brilho, bg=c["bg"], fg=c["fg"],
+                                 troughcolor=c["painel"], activebackground=c["hover"], font=self.f,
+                                 highlightthickness=0, bd=0)
+        self.s_brilho.pack(side="left", fill="x", expand=True, padx=(10, 0))
+
         base = tk.Frame(self.root, bg=c["bg"])
         base.pack(fill="x", padx=14, pady=(4, 14))
         self.status = tk.Label(base, text="", bg=c["bg"], fg=c["dim"], font=self.f, anchor="w")
@@ -412,6 +426,7 @@ class App:
             erro = None
         except jcrtc.JCrtcErro as exc:
             self.saidas, erro = [], str(exc)
+        self.brilhos = {s.nome: s.brilho for s in jbrilho.listar()} if self.saidas else {}
         self.est = {}
         for s in self.saidas:
             modo = s.modo or next(iter(s.modos), None)
@@ -428,6 +443,11 @@ class App:
         cfg = carregar_config()
         if not cfg:
             self.dizer("nenhuma config salva ainda")
+            return
+        try:
+            jcrtc.validar_config(cfg)
+        except jcrtc.JCrtcRecusa as exc:
+            self.dizer(f"recusado: {exc}")
             return
         for nome, e in cfg["saidas"].items():
             if nome in self.est:
@@ -511,6 +531,10 @@ class App:
             return
         e = self.est[n]
         self.titulo.configure(text=n)
+        # so da para ajustar o brilho de uma saida que ja esta ligada no X
+        self.s_brilho.configure(state="normal" if n in self.brilhos else "disabled")
+        if n in self.brilhos:
+            self.v_brilho.set(self.brilhos[n])
         self.v_ativa.set(e["ativa"])
         self.v_prim.set(e["primaria"])
         self.v_rot.set(e["rotacao"])
@@ -585,6 +609,20 @@ class App:
             return
         self.desenhar()
 
+    def _mudou_brilho(self, _valor=None):
+        """Vale na hora (nao depende de Aplicar). Espera o arrasto assentar antes de chamar o xrandr."""
+        nome, v = self.sel, self.v_brilho.get()
+        if nome not in self.brilhos or v == self.brilhos[nome]:
+            return
+        self.brilhos[nome] = v
+        if self._brilho_job is not None:
+            self.root.after_cancel(self._brilho_job)
+        self._brilho_job = self.root.after(150, self._aplicar_brilho, nome, v)
+
+    def _aplicar_brilho(self, nome, v):
+        self._brilho_job = None
+        self.dizer(f"{nome}: brilho {v}%" if jbrilho.aplicar(nome, v) else f"{nome}: o xrandr recusou o brilho")
+
     def _alinhar(self, como):
         if self.sel is None:
             return
@@ -636,7 +674,7 @@ class App:
     def _mover_teclado(self, dx, dy, passo):
         if self.sel is None or not self.est[self.sel]["ativa"]:
             return
-        if self.root.focus_get() is not None and self.root.focus_get().winfo_class() == "Entry":
+        if self.root.focus_get() is not None and self.root.focus_get().winfo_class() in ("Entry", "Scale"):
             return
         e = self.est[self.sel]
         e["x"] += dx * passo
@@ -680,6 +718,7 @@ class App:
         if res.avisos:
             self.dizer("; ".join(res.avisos))
         self._wallpaper()
+        self.root.after(300, jbrilho.restaurar)      # trocar de modo pode zerar a gama
         self.root.after(400, self.recarregar)
         self._confirmar(res.foto, cfg if salvar else None)
 

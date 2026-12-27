@@ -58,7 +58,7 @@ class TestDados(unittest.TestCase):
 
     def test_temas_claros(self):
         claros = [n for n, t in jtheme.THEMES.items() if t["light"]]
-        self.assertEqual(claros, ["acme"])
+        self.assertEqual(claros, ["acme", "capa"])
 
     def test_geometria_de_cada_tema(self):
         esperado = {
@@ -69,6 +69,7 @@ class TestDados(unittest.TestCase):
             "gruvbox": (2, 12, 10, 12, 46, 34),
             "carbon": (1, 0, 4, 4, 36, 28),
             "acme": (1, 0, 4, 4, 40, 30),
+            "capa": (2, 16, 10, 12, 46, 34),
         }
         for nome, medidas in esperado.items():
             g = jtheme.THEMES[nome]["geometria"]

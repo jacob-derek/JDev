@@ -144,7 +144,16 @@ mv "{self.home}/.cache/novo.log" "{self.home}/.cache/jwm.log"'''))
         r = subprocess.run(["sh", str(self.app / "start-jwm"), "--help"], env=self.env,
                            capture_output=True, text=True, timeout=10)
         self.assertEqual(r.returncode, 0)
-        self.assertIn("--no-ui", r.stdout)
+        for opcao in ("--desk", "--bare", "--no-ui"):
+            self.assertIn(opcao, r.stdout)
+
+    def test_opcao_invalida_nao_sobe_sessao(self):
+        for args in (["--xyz"], ["--desk", "--bare"], ["--desk", "--no-ui"], ["--bare", "--xyz"]):
+            with self.subTest(args=args):
+                r = subprocess.run(["sh", str(self.app / "start-jwm"), *args], env=self.env,
+                                   capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertFalse((self.tmp / "startx.pid").exists())
 
     def test_argumentos_repassados_ao_startx(self):
         self.rodar_args = subprocess.run(["sh", str(self.app / "start-jwm"), "--no-ui"],

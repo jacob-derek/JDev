@@ -453,5 +453,50 @@ class TestRepetidasEAgrupar(unittest.TestCase):
         self.assertEqual(len(g2._itens), 1)
 
 
+class TestFocoERepetidas(unittest.TestCase):
+    def _nova(self, g, app="Telegram", urgencia=1, agora=0.0):
+        return g.notificar(app, 0, "Ana", "recado", urgencia, -1, agora, hora=1000.0 + agora)
+
+    def test_foco_segura_o_cartao_mas_nao_marca_lida(self):
+        g = Gerente(foco=lambda: "telegram-desktop")
+        nid = self._nova(g)
+        self.assertEqual((g.total(), g.nao_lidas()), (0, 1))
+        self.assertEqual(g.pegar_fechadas(), [(nid, JToast.MOTIVO_EXPIROU)])
+
+    def test_navegador_em_foco_ainda_mostra_cartao(self):
+        g = Gerente(foco=lambda: "navigator firefox")
+        self._nova(g, app="Firefox")
+        self.assertEqual((g.total(), g.nao_lidas()), (1, 1))
+
+    def test_unread_sobe_no_arquivo_de_estado(self):
+        g = Gerente(foco=lambda: "telegram-desktop")
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "jtoast-state.json")
+            for esperado in (1, 2):
+                g.notificar("Telegram", 0, "Ana", f"recado {esperado}", 1, -1, float(esperado))
+                JToast.escrever_estado(g.total(), caminho, g.resumo_estado())
+                with open(caminho, encoding="utf-8") as f:
+                    self.assertEqual(json.load(f)["unread"], esperado)
+
+    def test_repetida_lida_depois_da_janela_volta_com_cartao(self):
+        g = Gerente()
+        g.fechar(self._nova(g), JToast.MOTIVO_CLIQUE)
+        self.assertEqual(g.nao_lidas(), 0)
+        self._nova(g, agora=JToast.DEDUP_JANELA + 1)
+        self.assertEqual((g.total(), g.nao_lidas()), (1, 1))
+
+    def test_dnd_sem_cartao_mas_nao_lida_mesmo_em_foco(self):
+        g = Gerente(foco=lambda: "telegram-desktop")
+        g.definir_nao_perturbe(True)
+        self._nova(g)
+        self.assertEqual((g.total(), g.nao_lidas()), (0, 1))
+
+    def test_critica_fura_foco_e_dnd(self):
+        g = Gerente(foco=lambda: "telegram-desktop")
+        g.definir_nao_perturbe(True)
+        self._nova(g, urgencia=2)
+        self.assertEqual((g.total(), g.nao_lidas()), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

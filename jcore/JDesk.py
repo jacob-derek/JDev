@@ -203,7 +203,7 @@ class Workspace:
 
     def focus_current(self):
         if self.viewer_aberto and self.viewer is not None:
-            self.viewer.focus_canvas()
+            self.focar_viewer()
         else:
             self.focus_pane(self.active.name if self.active else "jfiles")
 
@@ -276,8 +276,13 @@ class Workspace:
         self.viewer.lift()
         self.viewer.abrir(caminho)
         if focar:
-            self.viewer.after(30, self.viewer.focus_canvas)
+            self.viewer.after(30, self.focar_viewer)
         return True
+
+    def focar_viewer(self):
+        if self.viewer_aberto and self.viewer is not None:
+            self.viewer.focus_canvas()
+            self.viewer.canvas.focus_force()  # o foco X pode estar na janela de um terminal
 
     def fechar_viewer(self):
         if self.viewer is not None:
@@ -328,6 +333,7 @@ class JDesk:
         self.bar.start(self.metrics)
         self.switch(0)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Key>", self._tecla_tk)
         self._poll_ipc()
 
     def _bar_visivel(self, visivel):
@@ -338,6 +344,16 @@ class JDesk:
 
     def all_panes(self):
         return [p for w in self.ws if w for p in w.panes.values()]
+
+    def _tecla_tk(self, e):
+        """Foco X na janela do JDesk (e não num terminal): entrega a tecla ao painel ativo."""
+        w = self.ws[self.cur]
+        if w.viewer_aberto:
+            return None
+        pane = w.active or w.panes["jfiles"]
+        pane.focus_text()
+        pane.on_key(e)
+        return "break"
 
     # ── workspaces ────────────────────────────────────────────────────────
     def switch(self, i):
@@ -458,17 +474,17 @@ class JDesk:
             if 1 <= n <= N_WS:
                 self.switch(n - 1)
                 return True
-        if k in ("equal", "plus"):  # Alt+= (ou Alt+Shift+=, que já é "plus")
+        if k in ("equal", "plus", "=", "+"):  # o jgrid manda o caractere; o Tk manda o nome  # Alt+= (ou Alt+Shift+=, que já é "plus")
             em_thread(adjust_volume, +1)
             return True
-        if k == "minus":
+        if k in ("minus", "-"):
             em_thread(adjust_volume, -1)
             return True
         if k == "m" and not shift:
             em_thread(toggle_mute)
             return True
         if k == "e" and shift:
-            self.close()
+            self.root.after_idle(self.close)  # fora do laço da grade que entregou a tecla
             return True
         if viewer:
             return False

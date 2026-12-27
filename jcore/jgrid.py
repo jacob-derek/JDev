@@ -381,7 +381,9 @@ class Pintor:
 _ESPECIAIS = {0xff0d: "Return", 0xff8d: "KP_Enter", 0xff08: "BackSpace", 0xff09: "Tab",
               0xfe20: "ISO_Left_Tab", 0xff1b: "Escape", 0xff63: "Insert", 0xffff: "Delete",
               0xff55: "Prior", 0xff56: "Next", 0xff50: "Home", 0xff57: "End",
-              0xff52: "Up", 0xff54: "Down", 0xff51: "Left", 0xff53: "Right"}
+              0xff52: "Up", 0xff54: "Down", 0xff51: "Left", 0xff53: "Right",
+          0x1008ff11: "XF86AudioLowerVolume", 0x1008ff12: "XF86AudioMute", 0x1008ff13: "XF86AudioRaiseVolume",
+          0x1008ff02: "XF86MonBrightnessUp", 0x1008ff03: "XF86MonBrightnessDown"}
 _ESPECIAIS.update({0xffbe + i: f"F{i + 1}" for i in range(12)})
 _MODIF = {0xffe1: "Shift_L", 0xffe2: "Shift_R", 0xffe3: "Control_L", 0xffe4: "Control_R",
           0xffe5: "Caps_Lock", 0xffe7: "Meta_L", 0xffe8: "Meta_R", 0xffe9: "Alt_L", 0xffea: "Alt_R",
@@ -474,8 +476,11 @@ class _Xkb:
 
 
 class Grade:
+    _vivas = []     # grades deste processo (colar entre painéis do JDesk)
+
     def __init__(self, titulo="JGrid", colunas=80, linhas=24, fonte_pt=12,
-                 fg="#a9b1d6", bg="#1a1b26", pad=8, classe=("jgrid", "JGrid")):
+                 fg="#a9b1d6", bg="#1a1b26", pad=8, classe=("jgrid", "JGrid"), pai=None):
+        """pai: id de uma janela X11 já existente; a grade vira filha dela (sem laço próprio: use passo())."""
         try:
             from Xlib import X, Xatom, Xutil, display as xdisplay
         except ImportError as exc:
@@ -494,9 +499,11 @@ class Grade:
         self._fila, self._donos, self._morta = [], {}, None
         self._clique = (0.0, 0, 0, 0)
         self._sair = False
+        self._fechada = False
         self._depth = scr.root_depth
         # sem fundo: o servidor não apaga a janela (nem em resize); quem pinta somos nós, pelo pixmap
-        self.janela = scr.root.create_window(
+        mae = scr.root if pai is None else self.d.create_resource_object("window", pai)
+        self.janela = mae.create_window(
             0, 0, self.p.larg, self.p.alt, 0, scr.root_depth, X.InputOutput, X.CopyFromParent,
             background_pixmap=X.NONE,
             event_mask=(X.ExposureMask | X.KeyPressMask | X.ButtonPressMask | X.ButtonReleaseMask
@@ -511,6 +518,7 @@ class Grade:
         self._hints()
         self._xkb = None
         self._prepara_teclado()
+        Grade._vivas.append(self)
 
     # ── API ──
     @property
@@ -578,8 +586,14 @@ class Grade:
     def colar(self, nome="CLIPBOARD"):
         X = self.X
         a = self._a(nome)
-        if a in self._donos:
-            return self._donos[a]()
+        # Dono no mesmo processo (outro painel): pedir pelo X travaria, pois o laço é um só.
+        for g in [self] + [o for o in Grade._vivas if o is not self]:
+            fn = g._donos.get(a)
+            if fn is None:
+                continue
+            dono = self.d.get_selection_owner(a)
+            if getattr(dono, "id", dono) == g.janela.id:
+                return fn()
         prop = self._a("JGRID_COLAR")
         self.janela.delete_property(prop)
         self.janela.convert_selection(a, self._a("UTF8_STRING"), prop, X.CurrentTime)
@@ -603,30 +617,58 @@ class Grade:
             select.select([self.d.fileno()], [], [], 0.05)
         return None
 
-    def executar(self):
+    def mapear(self):
         self.janela.map()
         self.d.flush()
+
+    def redimensionar(self, w, h):
+        """Modo filha: o dono da janela mãe informa a nova área em pixels."""
+        if self._fechada or w <= 1 or h <= 1 or (w, h) == (self.p.larg, self.p.alt):
+            return
+        self.janela.configure(width=w, height=h)
+        self._redimensionou(w, h)
+
+    def passo(self):
+        """Uma volta do laço sem bloquear: eventos, timers e desenho."""
+        if self._fechada:
+            return
+        while self._fila:
+            self._trata_seguro(self._fila.pop(0))
+        while not self._fechada and self.d.pending_events():
+            self._trata_seguro(self.d.next_event())
+        if not self._fechada:
+            self._timers_vencidos()
+        if not self._fechada:
+            self._flush()
+            self.d.flush()      # respostas de seleção, dono etc. saem antes de bloquear (Firefox desiste em 500 ms)
+
+    def fechar(self):
+        if self._fechada:
+            return
+        self._fechada = self._sair = True
+        if self in Grade._vivas:
+            Grade._vivas.remove(self)
+        if self._xkb:
+            self._xkb.fechar()
+        try:
+            self.janela.destroy()
+            self.d.close()
+        except Exception:
+            pass
+
+    def executar(self):
+        self.mapear()
         fd = self.d.fileno()
         try:
             while not self._sair:
-                while self._fila:
-                    self._trata_seguro(self._fila.pop(0))
-                while self.d.pending_events():
-                    self._trata_seguro(self.d.next_event())
-                self._timers_vencidos()
-                self._flush()
-                self.d.flush()      # respostas de seleção, dono etc. saem antes de bloquear (Firefox desiste em 500 ms)
+                self.passo()
                 if self._fila or self.d.pending_events():
                     continue
                 prox = min((t[0] for t in self._timers), default=None)
                 espera = 0.5 if prox is None else max(0.0, prox - time.monotonic())
                 select.select([fd], [], [], min(espera, 0.5))
         finally:
-            try:
-                self.janela.destroy()
-                self.d.close()
-            except Exception:
-                pass
+            self.fechar()
 
     # ── internos ──
     def _a(self, nome):
@@ -732,7 +774,7 @@ class Grade:
                     else "arrasto3" if ev.state & X.Button3Mask else "mov")
             self._chama(nome, e)
         elif t == X.FocusIn:
-            self._chama("foco", Evento())
+            self._chama("foco", Evento(detail=ev.detail))
         elif t == X.ClientMessage:
             if ev.client_type == self._a("WM_PROTOCOLS") and ev.data[1][0] == self._wm_delete:
                 self._chama("fechar", Evento())

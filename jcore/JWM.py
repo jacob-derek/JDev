@@ -176,7 +176,7 @@ class Workspace:
 class JWM:
     """Small reparenting-free ICCCM/EWMH window manager for X11."""
 
-    def __init__(self, jdesk: bool = True, solo_bar: bool = False):
+    def __init__(self, jdesk: bool = False, solo_bar: bool = True, bare: bool = False):
         self.dpy = display.Display()
         self.dpy.set_error_handler(self._xerror)
         self.screen = self.dpy.screen()
@@ -202,7 +202,8 @@ class JWM:
         self.drag: Optional[dict] = None
         self.desktop_proc: Optional[subprocess.Popen] = None
         self._desk_quedas: list[float] = []     # instantes (monotonic) das últimas quedas do JDesk
-        self.solo_bar = solo_bar                       # modo clean: sem JDesk, só a JBar como janela própria
+        self.solo_bar = solo_bar                       # modo padrão: sem JDesk, a JBar como janela própria
+        self.bare = bare                               # --bare: nenhum extra (passarinhos, avisos)
         self.bar_proc: Optional[subprocess.Popen] = None
         self.bar_solo = False                          # a JBar solo está rodando (a faixa do rodapé é reservada)
         self.key_names: dict[int, str] = {}
@@ -334,18 +335,20 @@ class JWM:
             return
         agora = time.monotonic()
         self._desk_quedas = [t for t in self._desk_quedas if agora - t < DESK_JANELA] + [agora]
-        log.warning("JDesk encerrou (código %s); queda %d/%d na janela de %d s.",
-                    proc.returncode, len(self._desk_quedas), DESK_TENTATIVAS, DESK_JANELA)
+        quedas = len(self._desk_quedas)
         self.desktop_proc = None
-        if len(self._desk_quedas) > DESK_TENTATIVAS:
-            log.error("JDesk caiu demais; não vou reiniciar de novo. Rode JDesk.py à mão para ver o erro.")
+        if quedas > DESK_TENTATIVAS:
+            log.error("JDesk caiu %d vezes em %d s (código %s); desisti depois de %d reinícios. "
+                      "Rode JDesk.py à mão para ver o erro.", quedas, DESK_JANELA, proc.returncode, DESK_TENTATIVAS)
             return
+        log.warning("JDesk encerrou (código %s); reinício %d/%d na janela de %d s.",
+                    proc.returncode, quedas, DESK_TENTATIVAS, DESK_JANELA)
         self.desktop_id = None
         self._start_desktop()
         self.arrange()
 
     def _start_solo_bar(self) -> None:
-        """Modo clean (--no-ui): só a JBar, como janela própria na faixa do rodapé do monitor primário."""
+        """Modo padrão (sem --desk): só a JBar, como janela própria na faixa do rodapé do monitor primário."""
         script = APP_DIR / "jcore" / "JBar.py"
         if not script.is_file():
             log.warning("JBar.py não encontrado em %s; seguindo sem barra.", APP_DIR)
@@ -898,6 +901,8 @@ class JWM:
     def _avisar(self, titulo: str, corpo: str) -> None:
         """Notificação pelo JToast, se ele existir (JToast.py ao lado + D-Bus de sessão); senão só o log."""
         log.info("aviso: %s — %s", titulo, corpo)
+        if self.bare:                  # sem JToast, nem por ativação do D-Bus
+            return
         agora = time.monotonic()
         if agora - self._ultimo_aviso < 1.0:
             return
@@ -913,7 +918,7 @@ class JWM:
         if self._recarga is not None:
             return
         script = APP_DIR / "jcore" / "jbirds.py"
-        if os.environ.get("JBIRDS", "1").strip() != "0" and script.is_file():
+        if not self.bare and os.environ.get("JBIRDS", "1").strip() != "0" and script.is_file():
             try:
                 JDEV_CACHE.mkdir(parents=True, exist_ok=True)
                 for nome in ("pronto", "cortina"):
@@ -1970,6 +1975,15 @@ class JWM:
             signal.signal(signal.SIGUSR2, lambda *_: setattr(self, "_monitores_em", time.monotonic()))
         except (ValueError, OSError):
             log.warning("Sem SIGUSR1: a recarga de cores só funciona pelo atalho")
+        # SIGTERM/SIGINT saem pelo mesmo caminho do Super+Shift+Esc (shutdown no finally).
+        def _encerrar(num, _quadro):
+            log.info("Sinal %s recebido", signal.Signals(num).name)
+            self.running = False
+        try:
+            signal.signal(signal.SIGTERM, _encerrar)
+            signal.signal(signal.SIGINT, _encerrar)
+        except (ValueError, OSError):
+            log.warning("Sem tratamento de SIGTERM/SIGINT")
         try:
             while self.running:
                 while self.dpy.pending_events():
@@ -2027,7 +2041,7 @@ class JWM:
         log.info("Encerrando JWM")
         # Deixa uma cortina escura cobrir o desktop antes do X encerrar.
         birds = None
-        if os.environ.get("JBIRDS", "1").strip() != "0":
+        if not self.bare and os.environ.get("JBIRDS", "1").strip() != "0":
             try:
                 script = APP_DIR / "jcore" / "jbirds.py"
                 if script.is_file():
@@ -2093,16 +2107,20 @@ def Xatom_cardinal():
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="JWM: window manager X11 do ecossistema J")
-
-    parser.add_argument("--no-jdesk", "--no-ui", dest="clean", action="store_true",
-                        help="modo clean: sem JDesk, só o WM e a JBar no rodapé (Super+Shift+B mostra/esconde)")
-    parser.add_argument("--bare", action="store_true",
-                        help="só o WM, sem JDesk e sem JBar (sistema liso)")
+    parser = argparse.ArgumentParser(description="JWM: window manager X11 do ecossistema J", allow_abbrev=False,
+                                     epilog="Sem opção: JWM e a JBar no rodapé, sem JDesk.")
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument("--desk", dest="modo", action="store_const", const="desk",
+                      help="JDesk como fundo (a JBar é a dele)")
+    modo.add_argument("--bare", dest="modo", action="store_const", const="bare",
+                      help="só o WM: sem JDesk, sem JBar e sem extras")
+    modo.add_argument("--no-ui", "--no-jdesk", dest="modo", action="store_const", const="padrao",
+                      help="apelidos do modo padrão (compatibilidade)")
 
     args = parser.parse_args()
+    escolhido = args.modo or "padrao"
     try:
-        JWM(jdesk=not (args.clean or args.bare), solo_bar=args.clean and not args.bare).run()
+        JWM(jdesk=escolhido == "desk", solo_bar=escolhido == "padrao", bare=escolhido == "bare").run()
     except SystemExit as exc:
         return int(exc.code or 0)
     except Exception:

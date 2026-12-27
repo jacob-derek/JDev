@@ -408,6 +408,20 @@ def formatar_modeline(ml: Modeline) -> str:
             f"{ml.vdisplay} {ml.vsync_start} {ml.vsync_end} {ml.vtotal} +hsync -vsync")
 
 
+# VGA é analógico: 1600x900@60 sai com o tempo VESA (DMT, 108 MHz). O CVT-RB (e o modo de alguns EDIDs)
+# deixa a imagem cortada na borda. O nome é próprio para não reaproveitar um "1600x900_60.00" de outro tempo.
+MODELINE_VGA = Modeline(nome="1600x900_60.00_vga", dot_clock=108_000_000, hdisplay=1600, hsync_start=1624,
+                        hsync_end=1704, htotal=1800, vdisplay=900, vsync_start=901, vsync_end=904, vtotal=1000,
+                        flags=0x1 | 0x4)                                # +hsync +vsync
+
+
+def _quer_vga_dmt(saida: str, modo: str | None, taxa: float | None) -> bool:
+    try:
+        return saida.startswith("VGA") and modo == "1600x900" and float(taxa or 60) < 61   # 58 salvo também; 75 não
+    except (TypeError, ValueError):
+        return False
+
+
 def modos_a_criar(cfg: dict, est: Estado) -> list[tuple[str, str, int, int, int]]:
     """(saida, "WxH", w, h, taxa inteira) de cada saida ativa da config cujo modo o monitor nao anuncia
     (mesma regra do garantir_modos do JScreens: se a saida ja tem algum modo WxH, nao cria)."""
@@ -415,7 +429,12 @@ def modos_a_criar(cfg: dict, est: Estado) -> list[tuple[str, str, int, int, int]
     for nome, e in cfg.get("saidas", {}).items():
         s = est.por_nome(nome)
         modo = e.get("modo")
-        if s is None or not s.conectada or not e.get("ativa", True) or not modo or modo in s.modos or "x" not in modo:
+        if s is None or not s.conectada or not e.get("ativa", True) or not modo or "x" not in modo:
+            continue
+        if _quer_vga_dmt(nome, modo, e.get("taxa")):
+            if any(m.nome == MODELINE_VGA.nome for m in s.lista):
+                continue                        # já está ligado à saída
+        elif modo in s.modos:
             continue
         try:
             w, h = (int(v) for v in modo.split("x", 1))
@@ -436,7 +455,7 @@ def garantir_modos(dpy, raiz, cfg: dict, est: Estado) -> tuple[bool, list[str]]:
     for nome, modo, w, h, taxa in modos_a_criar(cfg, est):
         s = est.por_nome(nome)
         try:
-            ml = modeline_cvt_rb(w, h, taxa)
+            ml = MODELINE_VGA if _quer_vga_dmt(nome, modo, taxa) else modeline_cvt_rb(w, h, taxa)
         except ValueError as exc:
             msgs.append(f"{nome}: modo {modo} indisponivel ({exc}); usando automatico")
             continue
@@ -541,6 +560,10 @@ def _modo_auto(s: Saida) -> ModoX | None:
 
 def escolher_modo(s: Saida, modo: str | None, taxa: float | None) -> ModoX | None:
     """Mesma regra do montar_args: modo criado (alias) tem prioridade; taxa so vale sem alias; senao automatico."""
+    if _quer_vga_dmt(s.nome, modo, taxa):
+        m = next((m for m in s.lista if m.nome == MODELINE_VGA.nome), None)
+        if m:
+            return m
     if modo and modo in s.modos:
         if modo in s.alias:
             m = next((m for m in s.lista if m.nome == s.alias[modo]), None)
@@ -581,6 +604,36 @@ def _atribuir_crtcs(alvos: list[Alvo], conect: dict[str, Saida], est: Estado) ->
         usados.add(a.crtc)
 
 
+def validar_config(cfg) -> None:
+    """Recusa (JCrtcRecusa) config com tipos errados. Campos ausentes continuam valendo o padrao."""
+    def recusa(onde: str, esperado: str, veio) -> None:
+        raise JCrtcRecusa(f"config invalida: {onde} deve ser {esperado} (veio {repr(veio)[:40]}); nada foi alterado")
+
+    def numero(v, minimo, maximo) -> bool:        # NaN e infinito falham na comparacao
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and minimo <= v <= maximo
+
+    if not isinstance(cfg, dict):
+        recusa("o arquivo", "um objeto", cfg)
+    saidas = cfg.get("saidas", {})
+    if not isinstance(saidas, dict):
+        recusa('"saidas"', "um objeto", saidas)
+    for nome, e in saidas.items():
+        if not isinstance(e, dict):
+            recusa(nome, "um objeto", e)
+        for k in ("ativa", "primaria"):
+            if k in e and not isinstance(e[k], bool):
+                recusa(f"{nome}.{k}", "true ou false", e[k])
+        for k in ("x", "y"):
+            if k in e and not numero(e[k], -100000, 100000):
+                recusa(f"{nome}.{k}", "um numero entre -100000 e 100000", e[k])
+        if e.get("modo") is not None and not isinstance(e["modo"], str):
+            recusa(f"{nome}.modo", 'um texto como "1600x900" ou null', e["modo"])
+        if e.get("taxa") is not None and not numero(e["taxa"], 0, 1000):
+            recusa(f"{nome}.taxa", "um numero entre 0 e 1000 ou null", e["taxa"])
+        if "rotacao" in e and not isinstance(e["rotacao"], str):
+            recusa(f"{nome}.rotacao", "um texto", e["rotacao"])
+
+
 def planejar(cfg: dict, est: Estado) -> Plano:
     """Config + estado -> Plano. Puro. Mesma semantica do montar_args do JScreens:
     - saida da config que nao esta conectada: ignorada, salvo se ela ainda estiver ativa num CRTC;
@@ -589,6 +642,7 @@ def planejar(cfg: dict, est: Estado) -> Plano:
     - conectada fora da config: vai para a direita, no modo automatico
     - posicoes deslocadas para o canto 0x0; primaria respeitada; saida marcada inativa e desligada
     Recusa (JCrtcRecusa) se nao sobrar nenhum monitor ligado."""
+    validar_config(cfg)
     conect = {s.nome: s for s in est.saidas if s.conectada}
     cfg_s = cfg.get("saidas", {})
     for nome, e in cfg_s.items():
@@ -781,6 +835,7 @@ def aplicar(dpy, raiz, cfg: dict) -> Resultado:
     - config recusada (ex.: desligaria tudo): JCrtcRecusa, nada foi tocado
     - falha no meio: tenta voltar a foto e levanta JCrtcErro dizendo o que houve (`.revertido` True/False)
     - sucesso: Resultado; passe `.foto` a reverter() para desfazer."""
+    validar_config(cfg)
     _travar(dpy)
     try:
         foto = ler(dpy, raiz)
@@ -875,6 +930,7 @@ def _carregar_cfg(caminho: str) -> dict:
         raise JCrtcRecusa(f"nao consegui ler a config {caminho}: {exc}") from exc
     if not isinstance(cfg, dict) or not isinstance(cfg.get("saidas"), dict):
         raise JCrtcRecusa(f"{caminho}: config invalida (esperado {{\"saidas\": {{...}}}})")
+    validar_config(cfg)
     return cfg
 
 

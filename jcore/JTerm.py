@@ -379,8 +379,8 @@ class PtyPane:
       "close"   -> comportamento clássico do JTerm: processo sai => chama on_close
       "restart" -> processo sai => mostra o código e espera Enter (ou o host) reiniciar
     key_filter(pane, evento) -> True se o host consumiu a tecla (atalhos do JDesk)
-    `parent` e `header` são aceitos por compatibilidade, mas ignorados nesta v1
-    (uma janela por Grade, sem cabeçalho de painel do JDesk).
+    parent: None (JTerm avulso, janela X11 própria) ou um widget Tk (JDesk): a Grade vira
+    janela filha de um Frame, com cabeçalho e borda, e é movida pelo Pump.
     """
 
     def __init__(self, parent, argv, name="JShell", cwd=None, env_extra=None, header=False,
@@ -399,9 +399,13 @@ class PtyPane:
         self.accent = ACCENTS.get(str(name).lower(), BORDER_FOCUS)
         self.header = None
         self.font_size = font_size
+        self.widget = self.area = None      # só existem dentro do JDesk
+        pai = None
+        if parent is not None:
+            pai = self._criar_moldura(parent, header)
         self.grade = Grade(name, colunas=88, linhas=30, fonte_pt=font_size,
                            fg=DEFAULT_FG, bg=DEFAULT_BG, pad=PAD,
-                           classe=("jshell", "JShell"))
+                           classe=("jshell", "JShell"), pai=pai)
         self.grade.p.sel_bg, self.grade.p.sel_fg = SELECT_BG, DEFAULT_FG
         self.update_metrics()
 
@@ -460,6 +464,47 @@ class PtyPane:
         g.ligar("foco", self._focus_in)
         g.ligar("fechar", self._fechar_janela)
         g.ligar("selecao_perdida", self._selecao_perdida)
+
+        if self.widget is not None:
+            self.area.bind("<Configure>", lambda e: self.grade.redimensionar(e.width, e.height))
+            g.mapear()
+
+    # ── moldura Tk (só no JDesk; o JTerm avulso não importa tkinter) ──
+    def _criar_moldura(self, parent, header):
+        import tkinter as tk
+        self.widget = tk.Frame(parent, bd=0, highlightthickness=1)
+        if header:
+            self.header = tk.Label(self.widget, text=str(self.name).upper(), anchor="w", padx=8, pady=2)
+            self.header.pack(side=tk.TOP, fill=tk.X)
+            self.header.bind("<Button-1>", lambda _e: (self.focus_text(), self._focus_in(None)))
+        self.area = tk.Frame(self.widget, bd=0, highlightthickness=0, bg=DEFAULT_BG)
+        self.area.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._ativo = False
+        self._pintar_moldura()
+        wid = self.area.winfo_id()
+        self.area.winfo_pointerxy()     # ida e volta ao X: a janela existe antes de outra conexão usá-la
+        return wid
+
+    def _pintar_moldura(self):
+        if self.widget is None:
+            return
+        borda = self.accent if self._ativo else BORDER_IDLE
+        self.widget.configure(bg=DEFAULT_BG, highlightbackground=borda, highlightcolor=borda)
+        self.area.configure(bg=DEFAULT_BG)
+        if self.header is not None:
+            self.header.configure(bg=self.accent if self._ativo else DESK_BG,
+                                  fg=HEADER_FG_FOCUS if self._ativo else HEADER_FG_IDLE)
+
+    def place(self, **kw):
+        self.widget.place(**kw)
+
+    def place_forget(self):
+        self.widget.place_forget()
+
+    def bombear(self):
+        """Dentro do JDesk não há executar(): o Pump roda o laço da grade."""
+        if self.widget is not None and not self.destroyed:
+            self.grade.passo()
 
     # timers no formato que o resto do painel já usava (after/after_cancel do Tk)
     def after(self, ms, fn, *args):
@@ -573,26 +618,40 @@ class PtyPane:
             self.after_cancel(self._blink_job)
             self._blink_job = None
         self.kill_process()
-        self.grade.sair()
+        if self.widget is None:
+            self.grade.sair()
+        else:
+            self.grade.fechar()
+            try:
+                self.widget.destroy()
+            except Exception:
+                pass
 
     # ── foco / visibilidade / aparência ──
     def focus_text(self):
         try:
             from Xlib import X
+            # janela ainda não visível daria BadMatch
+            if self.grade.janela.get_attributes().map_state != X.IsViewable:
+                return
             self.grade.janela.set_input_focus(X.RevertToParent, X.CurrentTime)
             self.grade.d.flush()
         except Exception:
             pass
 
-    def _focus_in(self, _e):
+    def _focus_in(self, e):
+        if getattr(e, "detail", None) == 5:     # NotifyPointer: só o ponteiro está em cima
+            return
         if self.on_focus:
             self.on_focus(self)
 
     def set_active(self, active):
-        pass  # sem cabeçalho/borda de painel nesta v1
+        self._ativo = active
+        self._pintar_moldura()
 
     def set_header(self, text):
-        pass
+        if self.header is not None:
+            self.header.configure(text=text)
 
     def set_visible(self, visible):
         if visible == self.visible:
@@ -777,6 +836,7 @@ class PtyPane:
         if mapa is None:
             return
         self.accent = ACCENTS.get(str(self.name).lower(), BORDER_FOCUS)
+        self._pintar_moldura()
         pintor = self.grade.p
         pintor.fg, pintor.bg = DEFAULT_FG, DEFAULT_BG
         pintor.sel_bg, pintor.sel_fg = SELECT_BG, DEFAULT_FG
@@ -1610,11 +1670,12 @@ class PtyPane:
 
 # ── Pump: um único ciclo que divide o orçamento de tempo entre os painéis ────
 class Pump:
-    def __init__(self, grade, get_panes):
-        self.grade = grade
+    def __init__(self, agendador, get_panes):
+        """agendador: uma Grade (JTerm avulso, .depois) ou a raiz Tk (JDesk, .after)."""
+        self.depois = getattr(agendador, "depois", None) or agendador.after
         self.get_panes = get_panes
         self.running = True
-        grade.depois(BUSY_MS, self.tick)
+        self.depois(BUSY_MS, self.tick)
 
     def stop(self):
         self.running = False
@@ -1623,6 +1684,11 @@ class Pump:
         if not self.running:
             return
         busy = False
+        for p in list(self.get_panes()):
+            try:
+                p.bombear()
+            except Exception as exc:
+                print(f"JTerm: painel {p.name}: {exc!r}", file=sys.stderr)
         try:
             for p in list(self.get_panes()):
                 if not p.destroyed:
@@ -1635,7 +1701,7 @@ class Pump:
         except Exception:
             pass
         if self.running:
-            self.grade.depois(BUSY_MS if busy else IDLE_MS, self.tick)
+            self.depois(BUSY_MS if busy else IDLE_MS, self.tick)
 
 
 # ── Janela única (comportamento original do JTerm) ───────────────────────────

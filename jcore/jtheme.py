@@ -2,7 +2,7 @@
 """
 jtheme - temas e medidas compartilhados pelo JDev (JWM, JBar, JTerm, JDesk, JCode, JRun).
 
-Temas:  tokyonight (padrão) · void (preto) · ashes · hipopoto · gruvbox · carbon · acme (claro)
+Temas:  tokyonight (padrão) · void (preto) · ashes · hipopoto · gruvbox · carbon · acme (claro) · capa (claro rosado)
 
 Escolha do tema, em ordem:
     1. variável de ambiente  JTHEME=gruvbox
@@ -126,6 +126,20 @@ THEMES: dict[str, dict] = {
         border_idle="#d8d8b8", header_idle="#66664f", header_focus="#000000",
         ansi_black="#000000", ansi_brightblack="#77775f", ansi_white="#e8e8d0", ansi_brightwhite="#000000",
     ),
+    # Capa: creme rosado, rosa antigo, sálvia e cacau. Claro, fofo e colorido sem virar neon.
+    "capa": dict(
+        geometria=dict(borda=2, canto=16, gap=10, tela=12, barra=46, pilula=34, fonte=12, pad=14, modulo_gap=8, relogio="centro", direita="completa", wallpaper=True),
+        label="Capa (rosinha)", light=True,
+        bg_deep="#e9ccbc", bg="#f3e2d6", bg_alt="#efd8c9", bg_hover="#e2bfa9",
+        line="#c0a59b", line2="#a98a7e", select="#bccbb6",
+        fg="#4d3e39", fg_bright="#382b27", fg_soft="#66534c", dim="#7a6157", comment="#7d6a61", ln="#a98a7e",
+        secondary="#7a6157",
+        on_bright="#f3e2d6", on_accent="#fff4ec", focus="#c06671", border="#a98a7e",
+        red="#a84e5b", green="#5f7d6e", yellow="#a96a2f", orange="#cd8d52",
+        blue="#52766e", cyan="#6e9184", cyan2="#90a69c", purple="#9a5a68",
+        border_idle="#c0a59b", header_idle="#7a6157", header_focus="#382b27",
+        ansi_black="#4d3e39", ansi_brightblack="#7a6157", ansi_white="#e9ccbc", ansi_brightwhite="#382b27",
+    ),
 }
 
 ALIASES = {
@@ -133,6 +147,7 @@ ALIASES = {
     "gruvbox-dark": "gruvbox", "gruv": "gruvbox",
     "hipopot(o)": "hipopoto", "hipo": "hipopoto",
     "light": "acme", "claro": "acme", "plan9": "acme", "papel": "acme",
+    "rosinha": "capa", "capa-rosinha": "capa", "peach": "capa",
 }
 ALIASES.update({"preto": "void", "black": "void", "void-black": "void"})
 PADRAO = "tokyonight"

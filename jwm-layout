@@ -91,6 +91,14 @@ fi
 # jwm-session antigo trocava os argumentos que iam para o JWM e derrubava a sessão).
 modo_vga_para() {
     saida=$1
+    # 1600x900@60 no VGA: tempo VESA (o mesmo do jcore/jcrtc.py); o do cvt/EDID pode cortar a borda.
+    if [ "$VGA_MODE" = 1600x900 ] && [ "$VGA_RATE" = 60 ]; then
+        xrandr --newmode 1600x900_60.00_vga 108.00 1600 1624 1704 1800 900 901 904 1000 +hsync +vsync >/dev/null 2>&1 || true
+        if xrandr --addmode "$saida" 1600x900_60.00_vga >/dev/null 2>&1; then
+            printf '%s\n' 1600x900_60.00_vga
+            return 0
+        fi
+    fi
     if printf '%s\n' "$QUERY" | awk -v o="$saida" '$1==o{f=1;next} /^[^ ]/{f=0} f{print $1}' \
             | grep -qx "$VGA_MODE"; then
         printf '%s\n' "$VGA_MODE"

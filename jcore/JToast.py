@@ -30,8 +30,9 @@ Comandos do painel para o JToast: ~/.cache/jtoast-cmd.json  ({"seq", "cmd": limp
 Histórico: guarda as últimas HIST_MAX notificações mesmo depois de fecharem, com lida/não lida.
 Não perturbe: não mostra cartão nem toca som, mas guarda no histórico (como não lida); crítica fura.
 Janela em foco: se o app que notificou é o da janela focada (o JWM publica a classe em
-~/.cache/jwm-state.json, campo "wm_class"), a notificação não vira cartão nem som: vai para o histórico
-já como lida. Crítica fura. JTOAST_FOCO=0 desliga. Sem JWM (ou JWM antigo, sem o campo): nada é segurado.
+~/.cache/jwm-state.json, campo "wm_class"), a notificação não vira cartão nem som, mas entra no histórico
+como NÃO lida (o contador da JBar sobe). Navegadores nunca são segurados: o foco na janela não diz qual
+aba está à vista. Crítica fura. JTOAST_FOCO=0 desliga. Sem JWM (ou JWM antigo, sem o campo): nada é segurado.
 """
 import glob
 import html
@@ -59,7 +60,7 @@ MAX_VISIVEIS = 5            # cartões na tela ao mesmo tempo (os mais novos)
 MAX_GUARDADAS = 50          # teto de notificações vivas (as mais antigas expiram)
 ESPERA_NORMAL = 7.0         # segundos na tela (urgência normal)
 ESPERA_BAIXA = 4.0
-DEDUP_JANELA = 600.0        # s: a MESMA notificação (app+título+texto) dentro disso não vira outra
+DEDUP_JANELA = 60.0         # s: reenvio idêntico (recarga de página) dentro disso só conta; depois é nova
 AGRUPAR_JANELA = 12.0       # s: nos apps agrupados, a notificação nova toma o lugar do cartão anterior
 AGRUPAR_PADRAO = ("firefox", "librewolf", "chromium", "chrome", "brave", "vivaldi", "epiphany", "jbrowser")
 HIST_MAX = 30               # notificações guardadas no histórico do painel
@@ -243,10 +244,7 @@ class Gerente:
             if self.nao_perturbe and urgencia < 2:      # só histórico: sem cartão e sem som
                 self._fechadas.append((nid, MOTIVO_EXPIROU))
                 return nid
-            if em_foco:                     # o usuário já está no app: sem cartão e sem som, entra como lida
-                for r in self._hist:
-                    if r.id == nid:
-                        r.lida = True
+            if em_foco:                     # o usuário está no app: sem cartão e sem som, mas continua não lida
                 self._fechadas.append((nid, MOTIVO_EXPIROU))
                 return nid
             self._itens[nid] = Notificacao(nid, app, resumo, corpo, urgencia, agora, expira, 0, duracao,
@@ -409,8 +407,8 @@ class Gerente:
         return None
 
     def _origem_em_foco(self, app) -> bool:
-        if self.foco is None:
-            return False
+        if self.foco is None or any(g in app.lower() for g in AGRUPAR_PADRAO):
+            return False                    # navegador: a janela em foco pode estar em outra aba
         try:
             return e_origem(app, self.foco() or "")
         except Exception:                   # foco é só uma dica: nunca derruba a notificação

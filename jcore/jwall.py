@@ -159,6 +159,7 @@ def gerar(base: dict) -> dict | None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # rodando direto: acha o pacote jcore
     import jcore.jtheme as jtheme
     if len(sys.argv) > 1:
         os.environ["JWM_WALLPAPER"] = sys.argv[1]
