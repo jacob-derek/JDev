@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgileFingers: treino de digitação do JDev. Irmão do JWrite, tudo local."""
+"""JWrite: treino de digitação do JDev. Tudo local."""
 
 import json
 import os
@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from datetime import datetime
 
-USO = """uso: tools/AgileFingers.py [--dificil | --livre] [--minuto] [-h]
+USO = """uso: tools/JWrite.py [--dificil | --livre] [--minuto] [-h]
 Treino de digitação em janela. Padrão: um parágrafo com as suas palavras difíceis.
   --dificil  só palavras difíceis
   --livre    frases soltas
@@ -105,18 +105,30 @@ def gerar(modo):
 
 def caminho_historico():
     base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "jdev", "jwrite.json")
+
+
+def caminho_historico_antigo():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     return os.path.join(base, "jdev", "agilefingers.json")
+
+
+def ler_historico():
+    """Lê o histórico novo ou, antes da primeira gravação, o nome antigo."""
+    for caminho in (caminho_historico(), caminho_historico_antigo()):
+        try:
+            with open(caminho, encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            continue
+    return []
 
 
 def salvar(registro):
     """Grava a rodada e devolve (histórico, aviso). Nunca apaga o que não leu."""
     caminho = caminho_historico()
     try:
-        try:
-            with open(caminho, encoding="utf-8") as f:
-                historico = json.load(f)
-        except FileNotFoundError:
-            historico = []
+        historico = ler_historico()
         if not isinstance(historico, list):
             raise ValueError("formato inesperado")
         historico = (historico + [registro])[-3000:]
@@ -492,13 +504,12 @@ class App:
 def relatorio() -> int:
     caminho = caminho_historico()
     try:
-        with open(caminho, encoding="utf-8") as f:
-            historico = json.load(f)
+        historico = ler_historico()
     except (OSError, ValueError):
-        print("AgileFingers: nenhum treino salvo ainda.")
+        print("JWrite: nenhum treino salvo ainda.")
         return 0
     if not historico:
-        print("AgileFingers: nenhum treino salvo ainda.")
+        print("JWrite: nenhum treino salvo ainda.")
         return 0
     print(f"Treinos salvos: {len(historico)}")
     for r in historico[-10:]:
@@ -517,26 +528,26 @@ def _cli(args) -> int:
         return 0
     for a in args:
         if a not in ("--dificil", "--livre", "--minuto", "--papel", "--relatorio"):
-            print(f"AgileFingers: opção desconhecida: {a} (veja --help)", file=sys.stderr)
+            print(f"JWrite: opção desconhecida: {a} (veja --help)", file=sys.stderr)
             return 2
     if "--relatorio" in args:
         return relatorio()
     if "--dificil" in args and "--livre" in args:
-        print("AgileFingers: escolha --dificil ou --livre, não os dois.", file=sys.stderr)
+        print("JWrite: escolha --dificil ou --livre, não os dois.", file=sys.stderr)
         return 2
     try:
         import tkinter as tk
         from tkinter import font as tkfont
     except ImportError:
-        print("AgileFingers: falta o tkinter (no Void: python3-tkinter).", file=sys.stderr)
+        print("JWrite: falta o tkinter (no Void: python3-tkinter).", file=sys.stderr)
         return 3
     try:
-        raiz = tk.Tk(className="AgileFingers")
+        raiz = tk.Tk(className="JWrite")
     except tk.TclError:
-        print("AgileFingers: precisa de uma sessão gráfica (confira o DISPLAY).",
+        print("JWrite: precisa de uma sessão gráfica (confira o DISPLAY).",
               file=sys.stderr)
         return 3
-    raiz.title("AgileFingers")
+    raiz.title("JWrite")
     raiz.geometry("900x580")
     raiz.minsize(640, 420)
     modo = "dificil" if "--dificil" in args else "livre" if "--livre" in args else "frases"
