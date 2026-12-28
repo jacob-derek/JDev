@@ -32,14 +32,13 @@ SONS = {
     "clique": "ui-click.wav",
     "mosaico": "tile-move.wav",
     "mosaico-alt": "tile-move-alt.wav",
-    # Mexer no mosaico: toque macio de desktop, na família dos sons do
-    # Cinnamon/Mint (tile/switch) -- corpo grave-médio, ataque arredondado,
-    # volume baixo, nada de clique de jogo. A direção vai no contorno:
-    # cima sobe um pouco, baixo desce, esquerda/direita pendem no estéreo.
-    "mosaico-cima": "tile-suave-cima.wav",
-    "mosaico-direita": "tile-suave-direita.wav",
-    "mosaico-esquerda": "tile-suave-esquerda.wav",
-    "mosaico-baixo": "tile-suave-baixo.wav",
+    # Mexer no mosaico: "plom" redondo e feliz, simples. A direção vai no
+    # contorno: cima sobe um pouco, baixo desce, esquerda/direita pendem
+    # no estéreo. Pico normalizado para não estourar acima dos outros sons.
+    "mosaico-cima": "tile-plom-cima.wav",
+    "mosaico-direita": "tile-plom-direita.wav",
+    "mosaico-esquerda": "tile-plom-esquerda.wav",
+    "mosaico-baixo": "tile-plom-baixo.wav",
 }
 
 # Direção (seta ou hjkl) -> som de mexer o mosaico naquela direção.
@@ -115,7 +114,7 @@ def tocar(nome: str, *, popen=subprocess.Popen, which=shutil.which) -> bool:
 
 
 def tocar_mosaico(direcao: str, **kw) -> bool:
-    """Toque suave conforme a direção em que o mosaico mexeu.
+    """Plom redondo conforme a direção em que o mosaico mexeu.
 
     Mesmo caminho leve de tocar(): processo destacado, sem esperar, e o
     mudo/volume do sistema (e JDEV_SONS=0) continuam mandando. Direção

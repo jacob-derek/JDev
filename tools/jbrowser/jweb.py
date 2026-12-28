@@ -457,6 +457,142 @@ def destino_livre(pasta, nome):
     return destino
 
 
+# Downloads visiveis, tipo Firefox: antes o arquivo caia em ~/Downloads e
+# so um print no terminal contava. Agora cada download vira item de uma
+# lista recente (nome, tamanho, progresso, estado), guardada em JSON no
+# perfil para continuar visivel ao reabrir. Limpar a lista nunca apaga
+# arquivo nenhum: so o historico.
+DOWNLOADS_LIMITE = 100
+ESTADOS_DOWNLOAD = {"baixando": "Baixando", "concluido": "Concluido",
+                    "falhou": "Falhou", "cancelado": "Cancelado",
+                    "interrompido": "Interrompido"}
+
+
+def pasta_downloads(env=None):
+    """Onde os arquivos caem: ~/Downloads, ou JBROWSER_DOWNLOADS."""
+    env = os.environ if env is None else env
+    pedido = (env.get("JBROWSER_DOWNLOADS") or "").strip()
+    return Path(pedido).expanduser() if pedido else Path.home() / "Downloads"
+
+
+def arquivo_historico_downloads(base=None):
+    base = Path.home() / ".local/share/jbrowser" if base is None else Path(base)
+    return base / "downloads.json"
+
+
+def formatar_tamanho(n):
+    """Bytes para leitura humana: 0 B, 512 B, 1,5 KB, 10 MB..."""
+    try:
+        n = float(n)
+    except (TypeError, ValueError):
+        return "—"
+    if n < 0:
+        return "—"
+    for unidade in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unidade == "TB":
+            texto = f"{n:.0f}" if unidade == "B" or n >= 100 else f"{n:.1f}"
+            return texto.replace(".", ",").removesuffix(",0") + f" {unidade}"
+        n /= 1024
+
+
+def _numero(valor, padrao=0):
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return padrao
+
+
+def resumir_download(item):
+    """Resumo para a UI: nome, tamanho, progresso e estado em texto."""
+    item = item or {}
+    estado = item.get("estado") if item.get("estado") in ESTADOS_DOWNLOAD else "interrompido"
+    total = _numero(item.get("tamanho"), 0) or None
+    baixado = _numero(item.get("baixado"), 0) or None
+    progresso = item.get("progresso")
+    progresso = min(1.0, max(0.0, _numero(progresso, -1)))
+    if progresso < 0:
+        progresso = (baixado / total) if baixado and total else None
+    if estado == "concluido":
+        progresso = 1.0
+        tamanho = formatar_tamanho(total or baixado)
+        texto = tamanho
+    elif estado == "baixando" and total:
+        pct = round((progresso or 0) * 100)
+        tamanho = formatar_tamanho(total)
+        texto = f"{pct}% · {formatar_tamanho(baixado or (progresso or 0) * total)} de {tamanho}"
+    elif estado == "baixando":
+        tamanho = "—"
+        texto = f"{formatar_tamanho(baixado)} baixados" if baixado else "baixando..."
+    else:
+        tamanho = formatar_tamanho(total or baixado)
+        texto = tamanho
+    return {"nome": Path(item.get("caminho") or item.get("nome") or "download").name,
+            "caminho": str(item.get("caminho") or ""),
+            "tamanho": tamanho,
+            "progresso": progresso,
+            "progresso_pct": round(progresso * 100) if progresso is not None else 0,
+            "progresso_texto": texto,
+            "estado": estado,
+            "estado_texto": ESTADOS_DOWNLOAD[estado]}
+
+
+def _item_historico(item, carregando=False):
+    """Item saneado para guardar/ler: so campos conhecidos, sem o objeto
+    vivo do WebKit. Download que estava baixando ao fechar volta como
+    interrompido, nao fingindo que continua."""
+    if not isinstance(item, dict):
+        return None
+    caminho = str(item.get("caminho") or "")
+    nome = Path(caminho or str(item.get("nome") or "")).name
+    if not nome:
+        return None
+    estado = item.get("estado") if item.get("estado") in ESTADOS_DOWNLOAD else "interrompido"
+    if carregando and estado == "baixando":
+        estado = "interrompido"
+    progresso = item.get("progresso")
+    progresso = min(1.0, max(0.0, _numero(progresso, -1)))
+    return {"nome": nome, "caminho": caminho,
+            "origem": str(item.get("origem") or "")[:500],
+            "tamanho": int(_numero(item.get("tamanho"), 0)) or None,
+            "baixado": int(_numero(item.get("baixado"), 0)) or None,
+            "progresso": progresso if progresso >= 0 else None,
+            "estado": estado,
+            "inicio": _numero(item.get("inicio"), 0) or None,
+            "fim": _numero(item.get("fim"), 0) or None,
+            "erro": str(item.get("erro") or "")[:200]}
+
+
+def adicionar_download(itens, item, limite=DOWNLOADS_LIMITE):
+    """Recente primeiro, lista presa no limite (o resto cai do historico,
+    nunca do disco)."""
+    return [item] + list(itens or [])[:max(0, limite - 1)]
+
+
+def carregar_historico_downloads(arquivo=None):
+    arquivo = arquivo_historico_downloads() if arquivo is None else Path(arquivo)
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    itens = [_item_historico(i, carregando=True) for i in dados] \
+        if isinstance(dados, list) else []
+    return [i for i in itens if i][:DOWNLOADS_LIMITE]
+
+
+def salvar_historico_downloads(itens, arquivo=None):
+    arquivo = arquivo_historico_downloads() if arquivo is None else Path(arquivo)
+    limpos = [i for i in (_item_historico(x) for x in (itens or [])) if i]
+    try:
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        temporario = arquivo.with_suffix(".tmp")
+        temporario.write_text(json.dumps(limpos[:DOWNLOADS_LIMITE],
+                                         ensure_ascii=False), encoding="utf-8")
+        temporario.replace(arquivo)
+        return True
+    except Exception:
+        return False  # historico e conveniencia: falhar nele nao quebra download
+
+
 def aplicar_tema(Gtk, Gdk):
     """Cores do JDev na barra. Qualquer falha deixa o tema padrao do GTK."""
     try:
@@ -492,6 +628,14 @@ def aplicar_tema(Gtk, Gdk):
             f"#nova-aba {{ background: transparent; color: {apagado}; border: none; box-shadow: none;"
             " padding: 2px 9px; min-height: 24px; border-radius: 7px; }"
             f"#nova-aba:hover {{ background: {hover}; color: {T['fg']}; }}"
+            # dialogos (cookies, downloads) no mesmo tema, nao no GTK claro
+            f"dialog {{ background: {T['bg']}; color: {T['fg']}; }}"
+            f"dialog button, dialog entry {{ background: {T['bg_alt']}; color: {T['fg']};"
+            " border: none; box-shadow: none; border-radius: 6px; }"
+            f"dialog button:hover {{ background: {hover}; }}"
+            f"dialog treeview {{ background: {T['bg_alt']}; color: {T['fg']}; }}"
+            f"dialog treeview:selected {{ background: {T.get('focus', hover)};"
+            f" color: {T['bg']}; }}"
             # cursor nativo some: quem desenha e a camada animada (desliza igual JRun/JTerm)
             "#barra entry { caret-color: transparent; }"
             f"{fonte_gtk}".encode())
@@ -638,6 +782,10 @@ class Janela:
         self.partes = {}  # view -> (caixa da aba, botao do titulo)
         self._cookies = []  # objetos Soup.Cookie vivos p/ apagar; valor nunca vai p/ UI
         self._cookies_dialogo = None
+        self._downloads = carregar_historico_downloads()  # recentes, tipo Firefox
+        self._downloads_dialogo = None
+        self._downloads_redesenhar = None
+        self._downloads_timer = None
 
         self.scripts = WebKit2.UserContentManager()
         self.scripts.connect("script-message-received::jbsenha", self.senha_enviada)
@@ -690,6 +838,8 @@ class Janela:
                                      if self.view.is_loading() else self.view.reload())
         self.botao_cookies = self.botao("Cookies", lambda *_: self.abrir_cookies())
         self.botao_cookies.set_tooltip_text("Cookies por site (Ctrl+Shift+K)")
+        self.botao_downloads = self.botao("Downloads", lambda *_: self.abrir_downloads())
+        self.botao_downloads.set_tooltip_text("Downloads recentes (Ctrl+J)")
         self.barra = Gtk.Entry()
         self.barra.connect("activate", lambda e: self.ir(e.get_text()))
         # camada so de desenho sobre a barra: letra caindo + cursor deslizando.
@@ -713,6 +863,7 @@ class Janela:
         for w in (self.voltar, self.avancar, self.recarregar, self.botao_cookies):
             topo.pack_start(w, False, False, 0)
         topo.pack_start(embrulho, True, True, 0)
+        topo.pack_start(self.botao_downloads, False, False, 0)  # a direita, tipo Firefox
         self.aviso = Gtk.Box(spacing=6, name="aviso")
         self.pilha = Gtk.Stack(name="pilha")
         # sem transicao: crossfade/slide entre abas passa por quadro vazio
@@ -739,6 +890,7 @@ class Janela:
         self.contexto.connect("download-started", self.download)
         self.win.show_all()
         self.aviso.hide()
+        self._atualizar_botao_downloads()
         self.nova_aba(url)
 
     @property
@@ -1162,6 +1314,208 @@ class Janela:
                 self._cookies = []
                 pronto()
 
+    # ── downloads visiveis (tipo Firefox) ──
+    def _atualizar_botao_downloads(self):
+        ativos = sum(1 for i in self._downloads if i.get("estado") == "baixando")
+        rotulo = f"Downloads ({ativos})" if ativos else "Downloads"
+        if self.botao_downloads.get_label() != rotulo:
+            self.botao_downloads.set_label(rotulo)
+
+    def _salvar_downloads(self):
+        salvar_historico_downloads(self._downloads)
+        self._atualizar_botao_downloads()
+
+    def _agendar_downloads(self):
+        """Progresso chega em rajada: redesenha a lista no maximo a cada
+        250 ms, e so se a janela estiver aberta."""
+        self._atualizar_botao_downloads()
+        if self._downloads_dialogo is None or self._downloads_timer is not None:
+            return
+        def redesenhar():
+            self._downloads_timer = None
+            if self._downloads_redesenhar is not None:
+                self._downloads_redesenhar()
+            return False
+        self._downloads_timer = self.GLib.timeout_add(250, redesenhar)
+
+    @staticmethod
+    def _abrir_caminho(caminho):
+        try:
+            subprocess.Popen(["xdg-open", str(caminho)], start_new_session=True)
+            return True
+        except Exception:
+            return False
+
+    def abrir_downloads(self):
+        """Lista recente: nome, tamanho, progresso e estado; abrir arquivo
+        ou pasta, cancelar o que baixa, limpar so o historico."""
+        if self._downloads_dialogo is not None:
+            self._downloads_dialogo.present()
+            return
+        Gtk = self.Gtk
+        dialogo = Gtk.Dialog(title="Downloads", transient_for=self.win, modal=False)
+        dialogo.set_name("downloads")
+        dialogo.set_default_size(760, 440)
+        self._downloads_dialogo = dialogo
+
+        def fechou(*_):
+            self._downloads_dialogo = None
+            self._downloads_redesenhar = None
+        dialogo.connect("destroy", fechou)
+        caixa = dialogo.get_content_area()
+        caixa.set_spacing(6)
+        caixa.set_border_width(8)
+
+        # colunas: nome, tamanho, progresso %, progresso texto, estado, indice
+        modelo = Gtk.ListStore(str, str, int, str, str, int)
+        arvore = Gtk.TreeView(model=modelo)
+        arvore.append_column(Gtk.TreeViewColumn(
+            "Nome", Gtk.CellRendererText(), text=0))
+        arvore.append_column(Gtk.TreeViewColumn(
+            "Tamanho", Gtk.CellRendererText(), text=1))
+        arvore.append_column(Gtk.TreeViewColumn(
+            "Progresso", Gtk.CellRendererProgress(), value=2, text=3))
+        arvore.append_column(Gtk.TreeViewColumn(
+            "Estado", Gtk.CellRendererText(), text=4))
+        for coluna in arvore.get_columns():
+            coluna.set_resizable(True)
+        rolagem = Gtk.ScrolledWindow()
+        rolagem.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        rolagem.add(arvore)
+        caixa.pack_start(rolagem, True, True, 0)
+        status = Gtk.Label(label="", xalign=0)
+        caixa.pack_start(status, False, False, 0)
+        botoes = {}
+
+        def selecionado():
+            _modelo, it = arvore.get_selection().get_selected()
+            if it is None:
+                return None
+            indice = modelo[it][5]
+            return self._downloads[indice] if 0 <= indice < len(self._downloads) else None
+
+        redesenhando = [False]
+
+        def redesenhar():
+            if redesenhando[0]:  # clear/select disparam "changed": sem recursao
+                return
+            redesenhando[0] = True
+            try:
+                _redesenhar()
+            finally:
+                redesenhando[0] = False
+
+        def _redesenhar():
+            _modelo, it = arvore.get_selection().get_selected()
+            caminho_antes = None
+            if it is not None and 0 <= modelo[it][5] < len(self._downloads):
+                caminho_antes = self._downloads[modelo[it][5]].get("caminho")
+            modelo.clear()
+            for i, item in enumerate(self._downloads):
+                r = resumir_download(item)
+                modelo.append([r["nome"], r["tamanho"], r["progresso_pct"],
+                               r["progresso_texto"], r["estado_texto"], i])
+                if caminho_antes and item.get("caminho") == caminho_antes:
+                    arvore.get_selection().select_path(
+                        self.Gtk.TreePath.new_from_indices([i]))
+            ativos = sum(1 for i in self._downloads if i.get("estado") == "baixando")
+            if not self._downloads:
+                status.set_text(f"Nenhum download ainda. Arquivos vao para {pasta_downloads()}.")
+            else:
+                status.set_text(
+                    f"{len(self._downloads)} download(s)"
+                    + (f", {ativos} baixando" if ativos else "")
+                    + f". Arquivos em {pasta_downloads()}.")
+            item = selecionado()
+            botoes["cancelar"].set_sensitive(
+                bool(item and item.get("estado") == "baixando"))
+
+        def abrir_arquivo(*_):
+            item = selecionado()
+            if item is None:
+                status.set_text("Escolhe um download da lista primeiro.")
+                return
+            if item.get("estado") == "baixando":
+                status.set_text("Ainda baixando: espera concluir para abrir.")
+                return
+            caminho = Path(item.get("caminho") or "")
+            if not caminho.is_file():
+                status.set_text("Esse arquivo nao esta mais la (movido ou apagado).")
+                return
+            if not self._abrir_caminho(caminho):
+                status.set_text("Nao consegui abrir o arquivo.")
+
+        def abrir_pasta(*_):
+            item = selecionado()
+            pasta = (Path(item["caminho"]).parent if item and item.get("caminho")
+                     else pasta_downloads())
+            pasta.mkdir(parents=True, exist_ok=True)
+            if not self._abrir_caminho(pasta):
+                status.set_text("Nao consegui abrir a pasta.")
+
+        def cancelar(*_):
+            item = selecionado()
+            objeto = (item or {}).get("_obj")
+            if item is None or item.get("estado") != "baixando" or objeto is None:
+                return
+            item["estado"] = "cancelado"
+            item["fim"] = time.time()
+            try:
+                objeto.cancel()
+            except Exception:
+                pass
+            self._salvar_downloads()
+            redesenhar()
+
+        def remover(*_):
+            item = selecionado()
+            if item is None:
+                return
+            if item.get("estado") == "baixando":
+                status.set_text("Cancela primeiro, depois remove da lista.")
+                return
+            self._downloads = [i for i in self._downloads if i is not item]
+            self._salvar_downloads()
+            redesenhar()
+
+        def limpar(*_):
+            if not self._downloads:
+                return
+            pergunta = Gtk.MessageDialog(
+                transient_for=dialogo, modal=True,
+                message_type=Gtk.MessageType.QUESTION,
+                buttons=Gtk.ButtonsType.OK_CANCEL,
+                text="Limpar a lista de downloads? Os arquivos ficam no disco.")
+            resposta = pergunta.run()
+            pergunta.destroy()
+            if resposta != Gtk.ResponseType.OK:
+                return
+            # o que esta baixando continua na lista (e baixando)
+            self._downloads = [i for i in self._downloads
+                               if i.get("estado") == "baixando"]
+            self._salvar_downloads()
+            redesenhar()
+
+        arvore.connect("row-activated", abrir_arquivo)
+        arvore.get_selection().connect(
+            "changed", lambda *_: botoes["cancelar"].set_sensitive(
+                bool(selecionado() and selecionado().get("estado") == "baixando")))
+        rodape = Gtk.Box(spacing=6)
+        for chave, rotulo, acao in (("abrir", "Abrir arquivo", abrir_arquivo),
+                                    ("pasta", "Abrir pasta", abrir_pasta),
+                                    ("cancelar", "Cancelar", cancelar),
+                                    ("remover", "Remover da lista", remover),
+                                    ("limpar", "Limpar lista", limpar),
+                                    ("fechar", "Fechar", lambda *_: dialogo.destroy())):
+            botao = Gtk.Button(label=rotulo)
+            botao.connect("clicked", acao)
+            botoes[chave] = botao
+            rodape.pack_start(botao, False, False, 0)
+        caixa.pack_start(rodape, False, False, 0)
+        self._downloads_redesenhar = redesenhar
+        dialogo.show_all()
+        redesenhar()
+
     def ativar(self, v):
         self.abas.ir(self.abas.itens.index(v))
         self.pilha.set_visible_child(v)  # inativas ocultas: WebKit freia rAF/timers
@@ -1495,6 +1849,9 @@ class Janela:
             self.barra.select_region(0, -1)
         elif ctrl and e.state & self.Gdk.ModifierType.SHIFT_MASK and nome in ("k", "K"):
             self.abrir_cookies()
+        elif ctrl and (nome in ("j", "J") or
+                       (e.state & self.Gdk.ModifierType.SHIFT_MASK and nome in ("y", "Y"))):
+            self.abrir_downloads()
         elif ctrl and nome in ("r", "R"):
             self.view.reload()
         elif ctrl and e.state & self.Gdk.ModifierType.SHIFT_MASK and nome in ("f", "F"):
@@ -1518,16 +1875,93 @@ class Janela:
         return False
 
     def download(self, _contexto, baixando):
+        """Cada download vira item visivel da lista (botao Downloads/Ctrl+J),
+        com progresso ao vivo e historico ao reabrir. Nada de so print."""
+        item = {"nome": "download", "caminho": "", "origem": "",
+                "tamanho": None, "baixado": None, "progresso": None,
+                "estado": "baixando", "inicio": time.time(), "fim": None,
+                "erro": "", "_obj": baixando}
+        try:
+            item["origem"] = baixando.get_request().get_uri() or ""
+        except Exception:
+            pass
+        self._downloads = adicionar_download(self._downloads, item)
+        self._agendar_downloads()
+
+        def atualizar_total():
+            try:
+                total = baixando.get_response().get_content_length()
+                if total and total > 0:
+                    item["tamanho"] = int(total)
+            except Exception:
+                pass
+
+        def progresso(*_):
+            if item["estado"] != "baixando":
+                return
+            atualizar_total()
+            try:
+                fracao = baixando.get_estimated_progress()
+                if fracao is not None and fracao >= 0:
+                    item["progresso"] = min(1.0, float(fracao))
+            except Exception:
+                pass
+            # baixado real: tamanho parcial no disco; sem arquivo ainda,
+            # estima pela fracao do total conhecido
+            try:
+                parcial = Path(item["caminho"]).stat().st_size
+                if parcial:
+                    item["baixado"] = parcial
+            except Exception:
+                if item["tamanho"] and item["progresso"] is not None:
+                    item["baixado"] = int(item["tamanho"] * item["progresso"])
+            self._agendar_downloads()
+
         def escolher(d, sugerido):
-            pasta = Path.home() / "Downloads"
-            pasta.mkdir(exist_ok=True)
+            pasta = pasta_downloads()
+            pasta.mkdir(parents=True, exist_ok=True)
             destino = destino_livre(pasta, sugerido)
             d.set_allow_overwrite(False)
             d.set_destination(destino.as_uri())
-            print(f"baixando para {destino}")
+            item["nome"] = destino.name
+            item["caminho"] = str(destino)
+            atualizar_total()
+            self._salvar_downloads()
+            self._agendar_downloads()
             return True
 
+        def terminou(*_):
+            if item["estado"] == "baixando":
+                item["estado"] = "concluido"
+                item["progresso"] = 1.0
+                item["fim"] = time.time()
+                try:
+                    item["tamanho"] = Path(item["caminho"]).stat().st_size
+                    item["baixado"] = item["tamanho"]
+                except Exception:
+                    pass
+            self._salvar_downloads()
+            self._agendar_downloads()
+
+        def falhou(_d, erro):
+            if item["estado"] == "baixando":
+                texto = str(erro or "")
+                item["estado"] = ("cancelado" if "cancel" in texto.lower()
+                                  else "falhou")
+                item["erro"] = texto
+                item["fim"] = time.time()
+            self._salvar_downloads()
+            self._agendar_downloads()
+
         baixando.connect("decide-destination", escolher)
+        for sinal, acao in (("notify::estimated-progress", progresso),
+                            ("received-data", progresso),
+                            ("finished", terminou),
+                            ("failed", falhou)):
+            try:
+                baixando.connect(sinal, acao)
+            except Exception:
+                pass  # sinal ausente em WebKit velho: lista ainda mostra o item
 
 
 def main(url=None):

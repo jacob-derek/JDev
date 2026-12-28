@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 JTERM = Path(__file__).resolve().parent / "JTerm.py"
+RAIZ = Path(__file__).resolve().parent.parent
+JBROWSER = RAIZ / "tools" / "jbrowser" / "jbrowser.py"
 
 
 # ── .desktop ─────────────────────────────────────────────────────────────────
@@ -80,13 +82,45 @@ def ler_aplicativos(pastas=None) -> list[dict]:
                     apps[nome_arq] = {
                         "id": nome_arq, "name": nome, "exec": comando, "argv": argv,
                         "comment": sec.get("Comment", "").strip(),
+                        "keywords": sec.get("Keywords", "").replace(";", " ").strip(),
                         "categories": sec.get("Categories", "").replace(";", " · ").strip(" ·"),
                         "path": caminho, "terminal": sec.get("Terminal", "false").lower() == "true",
                         "cwd": sec.get("Path", "").strip(),
                     }
                 except (OSError, KeyError, configparser.Error, UnicodeError):
                     continue
-    return sorted(apps.values(), key=lambda a: a["name"].casefold())
+    resultado = sorted(apps.values(), key=lambda a: a["name"].casefold())
+    if pastas is None:      # leitura de verdade: o JBrowser entra mesmo sem .desktop instalado
+        resultado = com_jbrowser(resultado)
+    return resultado
+
+
+def app_jbrowser(script=None) -> dict | None:
+    """Entrada do JBrowser para o JRun (letra J no bloco). None se o script não estiver no JDev."""
+    script = Path(script) if script is not None else JBROWSER
+    if not script.is_file():
+        return None
+    return {
+        "id": "jbrowser.desktop", "name": "JBrowser", "exec": "jbrowser",
+        "argv": [sys.executable, str(script)],
+        "comment": "Navegador do JDev",
+        "keywords": "jbrowser browser navegador web internet",
+        "categories": "Network · WebBrowser",
+        "path": str(script), "terminal": False, "cwd": str(script.parent),
+    }
+
+
+def com_jbrowser(apps: list[dict], script=None) -> list[dict]:
+    """`apps` com o JBrowser dentro, sem duplicar se um .desktop dele já apareceu na leitura."""
+    for a in apps:
+        argv = a.get("argv") or []
+        if (a.get("id") == "jbrowser.desktop" or a.get("name", "").casefold() == "jbrowser"
+                or any(os.path.basename(str(p)).casefold() == "jbrowser.py" for p in argv)):
+            return apps
+    entrada = app_jbrowser(script)
+    if entrada is None:
+        return apps
+    return sorted([*apps, entrada], key=lambda a: a["name"].casefold())
 
 
 # ── busca e ordem ────────────────────────────────────────────────────────────
@@ -109,6 +143,8 @@ def _pontos_palavra(app: dict, q: str) -> int | None:
             return 40
     if app.get("argv") and q in os.path.basename(app["argv"][0]).casefold():
         return 30
+    if q in app.get("keywords", "").casefold():
+        return 25
     if q in app.get("comment", "").casefold():
         return 20
     if q in app.get("categories", "").casefold():

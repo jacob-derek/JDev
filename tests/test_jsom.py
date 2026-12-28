@@ -77,11 +77,11 @@ class TestJsom(unittest.TestCase):
             self.assertFalse(jsom.tocar("intro", popen=popen))
         popen.assert_not_called()
 
-    def test_mosaico_tem_um_toque_suave_por_direcao(self):
-        esperado = {"up": "tile-suave-cima.wav", "right": "tile-suave-direita.wav",
-                    "left": "tile-suave-esquerda.wav", "down": "tile-suave-baixo.wav",
-                    "k": "tile-suave-cima.wav", "l": "tile-suave-direita.wav",
-                    "h": "tile-suave-esquerda.wav", "j": "tile-suave-baixo.wav"}
+    def test_mosaico_tem_um_plom_redondo_por_direcao(self):
+        esperado = {"up": "tile-plom-cima.wav", "right": "tile-plom-direita.wav",
+                    "left": "tile-plom-esquerda.wav", "down": "tile-plom-baixo.wav",
+                    "k": "tile-plom-cima.wav", "l": "tile-plom-direita.wav",
+                    "h": "tile-plom-esquerda.wav", "j": "tile-plom-baixo.wav"}
         for direcao, arquivo in esperado.items():
             with self.subTest(direcao=direcao):
                 nome = jsom.MOSAICO_DIRECOES[direcao]
@@ -96,14 +96,12 @@ class TestJsom(unittest.TestCase):
             valores = struct.unpack("<" + "h" * (len(dados) // 2), dados)
             duracao = len(valores) / canais / taxa
             pico = max(abs(v) for v in valores) / 32768
-            # Familia Cinnamon/Mint: toque de desktop, nao clique de jogo --
-            # mais longo e bem mais baixo que os antigos tic/tec/toc/tuc,
-            # e com ataque arredondado (os primeiros 5 ms nao estalam).
-            self.assertGreater(duracao, 0.18)
-            self.assertLess(duracao, 0.30)
-            self.assertLess(pico, 0.20)
-            ataque = max(abs(v) for v in valores[:int(taxa * 0.005) * canais]) / 32768
-            self.assertLess(ataque, pico * 0.35)
+            # Plom redondo: curto o bastante para acompanhar a tecla, com
+            # pico normalizado na faixa dos outros sons da interface.
+            self.assertGreater(duracao, 0.35)
+            self.assertLess(duracao, 0.45)
+            self.assertGreater(pico, 0.25)
+            self.assertLess(pico, 0.35)
 
     def test_mosaico_esquerda_e_direita_pendem_para_o_lado(self):
         def energia(direcao):
@@ -116,8 +114,8 @@ class TestJsom(unittest.TestCase):
 
         esq_l, esq_r = energia("left")
         dir_l, dir_r = energia("right")
-        self.assertGreater(esq_l, esq_r)     # suave-esquerda pende para a esquerda
-        self.assertGreater(dir_r, dir_l)     # suave-direita pende para a direita
+        self.assertGreater(esq_l, esq_r)     # plom-esquerda pende para a esquerda
+        self.assertGreater(dir_r, dir_l)     # plom-direita pende para a direita
 
     def test_tocar_mosaico_respeita_mudo_e_direcao_estranha(self):
         popen = mock.Mock()
@@ -125,6 +123,11 @@ class TestJsom(unittest.TestCase):
         with mock.patch.dict(os.environ, {"JDEV_SONS": "0"}):
             self.assertFalse(jsom.tocar_mosaico("up", popen=popen))
         popen.assert_not_called()
+
+    def test_entrar_em_tela_cheia_usa_som_de_janela_nova(self):
+        fonte = (RAIZ / "jcore" / "JWM.py").read_text(encoding="utf-8")
+        self.assertIn('_tocar("janela-abrir" if c.fullscreen else "mosaico")', fonte)
+        self.assertEqual(jsom.SONS["janela-abrir"], "window-open.wav")
 
     def test_player_que_falha_nao_levanta(self):
         def popen(cmd, **kw):

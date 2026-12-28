@@ -22,7 +22,7 @@ class T(unittest.TestCase):
 
     def test_ler_aplicativos(self):
         d = Path(tempfile.mkdtemp())
-        (d / "ok.desktop").write_text("[Desktop Entry]\nType=Application\nName=Meu App\nExec=sh %U\nComment=teste\n")
+        (d / "ok.desktop").write_text("[Desktop Entry]\nType=Application\nName=Meu App\nExec=sh %U\nComment=teste\nKeywords=atalho;busca;\n")
         (d / "oculto.desktop").write_text("[Desktop Entry]\nName=O\nExec=sh\nNoDisplay=true\n")
         (d / "sumiu.desktop").write_text("[Desktop Entry]\nName=S\nExec=/nao/existe/bin\n")
         (d / "tryexec.desktop").write_text("[Desktop Entry]\nName=T\nExec=sh\nTryExec=/nao/existe\n")
@@ -30,6 +30,30 @@ class T(unittest.TestCase):
         apps = j.ler_aplicativos([str(d)])
         self.assertEqual([a["name"] for a in apps], ["Meu App"])
         self.assertEqual(apps[0]["argv"], ["sh"])
+        self.assertEqual(apps[0]["keywords"], "atalho busca")
+        self.assertEqual(j.buscar(apps, "atalho")[0]["name"], "Meu App")
+
+    def test_jbrowser_no_jrun(self):
+        entrada = j.app_jbrowser()
+        self.assertIsNotNone(entrada)                    # o script vive no repo
+        self.assertEqual(entrada["name"], "JBrowser")
+        self.assertTrue(entrada["argv"][-1].endswith("tools/jbrowser/jbrowser.py"))
+        self.assertTrue(Path(entrada["argv"][-1]).is_file())
+        self.assertFalse(entrada["terminal"])
+        self.assertTrue(Path(entrada["cwd"]).is_dir())
+        for consulta in ("jbrowser", "browser", "navegador"):
+            achados = j.buscar([app("Firefox"), entrada], consulta)
+            self.assertIn("JBrowser", [a["name"] for a in achados], consulta)
+        self.assertEqual(j.buscar([entrada], "jbrowser")[0]["name"], "JBrowser")
+        # entra uma vez só: sem .desktop, com a própria entrada e com .desktop alheio dele
+        self.assertEqual([a["name"] for a in j.com_jbrowser([])], ["JBrowser"])
+        self.assertEqual(len(j.com_jbrowser([entrada])), 1)
+        self.assertEqual(len(j.com_jbrowser([app("JBrowser", exe="/usr/bin/jbrowser")])), 1)
+        outro = app("Meu Navegador", exe="/home/x/JDev/tools/jbrowser/jbrowser.py")
+        self.assertEqual([a["name"] for a in j.com_jbrowser([outro])], ["Meu Navegador"])
+        # sem script no JDev, nada é inventado
+        self.assertEqual(j.com_jbrowser([], script="/nao/existe/jbrowser.py"), [])
+        self.assertIsNone(j.app_jbrowser("/nao/existe/jbrowser.py"))
 
     def test_busca_relevancia_e_uso(self):
         apps = [app("Firefox"), app("Fire Alarm"), app("Editor de Fotos", comment="firefox like"), app("Terminal")]

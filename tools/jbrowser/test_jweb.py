@@ -1,4 +1,6 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -206,6 +208,59 @@ class Testes(unittest.TestCase):
         self.assertIsNone(jweb.css_chess({"JBROWSER_CHESS": "normal"}))
         self.assertFalse(jweb.chess_leve({"JBROWSER_CHESS": "off"}))
         self.assertTrue(jweb.chess_leve({}))
+
+    def test_downloads_tamanho_e_progresso(self):
+        self.assertEqual(jweb.formatar_tamanho(0), "0 B")
+        self.assertEqual(jweb.formatar_tamanho(512), "512 B")
+        self.assertEqual(jweb.formatar_tamanho(1536), "1,5 KB")
+        self.assertEqual(jweb.formatar_tamanho(10 * 1024 * 1024), "10 MB")
+        self.assertEqual(jweb.formatar_tamanho(None), "—")
+        self.assertEqual(jweb.formatar_tamanho(-3), "—")
+        baixando = jweb.resumir_download(
+            {"caminho": "/home/x/Downloads/jogo.zip", "estado": "baixando",
+             "tamanho": 10 * 1024 * 1024, "baixado": 5 * 1024 * 1024,
+             "progresso": 0.5})
+        self.assertEqual(baixando["nome"], "jogo.zip")
+        self.assertEqual(baixando["tamanho"], "10 MB")
+        self.assertEqual(baixando["progresso_pct"], 50)
+        self.assertIn("50%", baixando["progresso_texto"])
+        self.assertEqual(baixando["estado_texto"], "Baixando")
+        pronto = jweb.resumir_download(
+            {"nome": "a.pdf", "estado": "concluido", "tamanho": 2048})
+        self.assertEqual(pronto["progresso_pct"], 100)
+        self.assertEqual(pronto["progresso_texto"], "2 KB")
+        sem_total = jweb.resumir_download(
+            {"nome": "b.bin", "estado": "baixando", "baixado": 1024})
+        self.assertIn("baixados", sem_total["progresso_texto"])
+
+    def test_downloads_historico(self):
+        self.assertEqual(jweb.pasta_downloads({}), Path.home() / "Downloads")
+        self.assertEqual(jweb.pasta_downloads({"JBROWSER_DOWNLOADS": "/tmp/baixados"}),
+                         Path("/tmp/baixados"))
+        itens = []
+        for i in range(105):  # recente primeiro, preso no limite
+            itens = jweb.adicionar_download(
+                itens, {"nome": f"f{i}.zip", "caminho": f"/tmp/f{i}.zip",
+                        "estado": "concluido", "tamanho": i})
+        self.assertEqual(len(itens), jweb.DOWNLOADS_LIMITE)
+        self.assertEqual(itens[0]["nome"], "f104.zip")
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = Path(pasta) / "perfil" / "downloads.json"
+            vivos = [{"nome": "x.zip", "caminho": "/tmp/x.zip",
+                      "estado": "baixando", "tamanho": 10, "_obj": object()},
+                     {"nome": "y.pdf", "caminho": "/tmp/y.pdf",
+                      "estado": "concluido", "tamanho": 20}]
+            self.assertTrue(jweb.salvar_historico_downloads(vivos, arquivo))
+            # objeto vivo do WebKit nunca vai para o disco
+            self.assertNotIn("_obj", arquivo.read_text(encoding="utf-8"))
+            lidos = jweb.carregar_historico_downloads(arquivo)
+            # quem estava baixando ao fechar volta interrompido, nao "baixando"
+            self.assertEqual([i["estado"] for i in lidos],
+                             ["interrompido", "concluido"])
+            arquivo.write_text("nao e json", encoding="utf-8")
+            self.assertEqual(jweb.carregar_historico_downloads(arquivo), [])
+            arquivo.write_text(json.dumps([{"sem": "nome"}, 42]), encoding="utf-8")
+            self.assertEqual(jweb.carregar_historico_downloads(arquivo), [])
 
     def test_sem_dependencia(self):
         with mock.patch.dict(sys.modules, {"gi": None}):

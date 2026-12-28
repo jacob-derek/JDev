@@ -1524,7 +1524,8 @@ class JWM:
         c.fullscreen = quer
         self._set_fs_state(c)
         self.arrange()
-        _tocar("mosaico-alt" if c.fullscreen else "mosaico")
+        # Entrar em tela cheia: mesmo pop de abrir janela nova. Sair: mosaico.
+        _tocar("janela-abrir" if c.fullscreen else "mosaico")
 
     def switch_workspace(self, idx: int) -> None:
         idx = max(0, min(3, idx))
