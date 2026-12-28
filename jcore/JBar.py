@@ -1186,17 +1186,20 @@ class StatusBar(tk.Canvas):
         self.job_relogio = self.after(int((1 - time.time() % 1) * 1000) + 5, self._tick_relogio)
 
     def _trocar_digito(self, i, antigo, novo_c):
+        # Sem mistura de cor e sem dígito velho por cima: misturar com o
+        # fundo azulado da pílula fazia o dígito nascer azul e os dois
+        # sobrepostos viravam glitch; a cor cheia só no fim fazia a
+        # virada do minuto parecer atrasada. O dígito novo nasce na cor
+        # final e só desliza poucos pixels, sozinho e legível na hora.
         novo, velho, x, cy, cor = self._hora_itens[i]
-        self.itemconfigure(novo, text=novo_c)
-        self.itemconfigure(velho, text=antigo)
+        self.itemconfigure(velho, text="")
+        self.itemconfigure(novo, text=novo_c, fill=cor)
+        self.coords(novo, x, cy + 4)
 
-        def passo(t):      # só a cor do próprio dígito, do fundo até ela: sem clarão de outra cor
-            self.coords(novo, x, cy + 5 * (1 - t))
-            self.itemconfigure(novo, fill=janim.misturar(PILL_BG, cor, 0.4 + 0.6 * t))
-            self.coords(velho, x, cy - 5 * t)
-            self.itemconfigure(velho, fill=janim.misturar(cor, PILL_BG, min(1.0, 2 * t)))
+        def passo(t):
+            self.coords(novo, x, cy + 4 * (1 - t))
 
-        self.anim.ir(("digito", i), 140, passo, fim=lambda: self.itemconfigure(velho, text=""))
+        self.anim.ir(("digito", i), 120, passo)
 
     ICON_W = 30
     ICON_ESC = 2

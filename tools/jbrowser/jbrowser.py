@@ -459,6 +459,14 @@ def find(node, tag):
 def main(args):
     forcar = "proprio" if "--proprio" in args else "web" if "--web" in args else None
     resto = [a for a in args if a not in ("--proprio", "--web")]
+    if not resto and forcar != "proprio":
+        # inicializacao sem argumento: pagina inicial (jweb.INICIAL), barra focada
+        try:
+            jweb.main()
+        except jweb.FaltaDependencia as e:
+            sys.exit(f"{e}\nOu rode: jbrowser --proprio {jweb.INICIAL}")
+        return
+    # --proprio sem argumento mantem um alvo leve para o motor proprio
     texto = " ".join(resto) or "example.com"
     url = jweb.normalizar(texto)
     if jweb.rota(url, forcar) == "web":

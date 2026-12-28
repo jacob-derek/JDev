@@ -1,4 +1,18 @@
-# Animações do picom (abrir/fechar janela, trocar workspace, mover/redimensionar)
+# Animações do TPC e do picom
+
+## TPC (padrão da sessão): abrir/mostrar e mover
+
+Não precisa instalar nem configurar nada: a sessão já sobe o TPC com animações ligadas.
+
+- Abrir, mostrar ou voltar de outro workspace: escala de 160 ms (95,5% → 100%). A escala antiga de 90 ms/3% existia, mas era praticamente invisível.
+- Mover num salto isolado (mosaico reorganizando): deslize de 180 ms. No TPC original o deslize nascia desligado (`slide_s = 0` e a sessão não passava `TPC_SLIDE_MS`), por isso matar e relançar o binário antigo só devolvia o transparente, sem animação nenhuma. Arrastar com o mouse e redimensionar não animam, para não atrasar a mão nem deformar página pesada.
+- Dock, tela cheia e janela com forma própria ficam fora.
+- Desligar tudo na próxima sessão: `TPC_ANIM=0 ~/JDev/start-jwm` (ou exportar `TPC_ANIM=0` antes de subir a sessão; o padrao ja vem ligado no binario, sem precisar mexer no jwm-session).
+- Ajustar: `TPC_ABRIR_MS=120` e/ou `TPC_SLIDE_MS=220`; `0` desliga só aquela animação. O TPC limita cada uma a 400 ms.
+
+O TPC não tem vsync de verdade: ele pinta numa grade de 60 quadros/s (`TPC_HZ`) com contrapressão do quadro anterior. Animação de fechar ainda não existe no TPC, porque a janela some antes de ele guardar um retrato dela.
+
+## Picom (só se `JCOMPOSITOR=picom`)
 
 1. Descubra a versão:  `picom --version`
 2. Faça backup:        `cp ~/.config/picom/picom.conf ~/.config/picom/picom.conf.bak`

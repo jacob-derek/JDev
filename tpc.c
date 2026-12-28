@@ -2,7 +2,8 @@
  * Sem sombra, sem blur. So: redireciona as janelas (XComposite), desenha tudo
  * na janela overlay com XRender aplicando semitransparencia.
  * Uso: ./tpc [opacidade 0.0-1.0]   (padrao 0.88)
- * Variaveis: TPC_DEBUG=1|2 (medicao), TPC_HZ, TPC_RELOGIO_MS, TPC_SETTLE_MS, TPC_COR_MS, TPC_RENOMEAR, TPC_BP, TPC_VERIFICAR (ver "cena local")
+ * Variaveis: TPC_ANIM=0|1, TPC_ABRIR_MS, TPC_SLIDE_MS, TPC_DEBUG=1|2 (medicao), TPC_HZ, TPC_RELOGIO_MS,
+ *            TPC_SETTLE_MS, TPC_COR_MS, TPC_RENOMEAR, TPC_BP, TPC_VERIFICAR (ver "cena local")
  */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -207,7 +208,9 @@ static int ressinc = 0;                                /* algo inesperado: refaz
 static Window vigiadas[1024], vig_topo[1024]; static int n_vigiadas = 0;
 static Atom a_ativa, a_papel, a_tipo, a_dock, a_desk, a_notif, a_opac, a_estado, a_fs;
 static double opacidade = 0.88;
-static double slide_s = 0;   /* TPC_SLIDE_MS: duracao do deslize ao mover janela (0 = desligado) */
+static int animar = 1;       /* TPC_ANIM=0 desliga abrir/mover; o resto do compositor nao muda */
+static double abrir_s = 0.16; /* TPC_ABRIR_MS: escala ao abrir/mostrar (0 = sem escala); 90 ms/3% era invisivel */
+static double slide_s = 0.18; /* TPC_SLIDE_MS: deslize ao mover janela (0 = desligado) */
 static int tela_w, tela_h, dano_evento = -1, shape_evento = -1;
 static XserverRegion reg_quadro;
 static XRenderPictFormat *fmt_raiz;
@@ -578,9 +581,9 @@ static void pintar_janela(Jan *j, double agora) {
     double idade;
     if (!j->nasceu) { j->nasceu = agora; idade = 0; } else idade = agora - j->nasceu;
     double escala = 1.0;
-    if (idade < 0.09 && !cheia && j->forma_cheia && !j->eh_dock) {
-        double t = idade / 0.09, ease = 1 - (1 - t) * (1 - t);
-        escala = 0.97 + 0.03 * ease;
+    if (animar && abrir_s > 0 && idade < abrir_s && !cheia && j->forma_cheia && !j->eh_dock) {
+        double t = idade / abrir_s, ease = 1 - (1 - t) * (1 - t);
+        escala = 0.955 + 0.045 * ease;
         somar_caixa(j->x - DESLOC(bw), j->y - DESLOC(bw), W, H, bw);   /* animacao de abrir: pede o proximo quadro */
     }
     int dw = (int)(W * escala), dh = (int)(H * escala);
@@ -715,7 +718,7 @@ static void tratar(XEvent *e) {
         if (e->xmap.event == raiz) {
             Jan *j = achar(e->xmap.window);
             if (!j) { ressinc = 1; break; }
-            j->mapeada = 1; j->cor_ok = 0; liberar_conteudo(j);
+            j->mapeada = 1; j->cor_ok = 0; j->nasceu = 0; j->slide_t0 = 0; liberar_conteudo(j);   /* abrir/mostrar/workspace: anima de novo */
             adotar(j->w); dano_jan(j);
         } else {                                   /* filha nova numa janela conhecida (aba do Firefox) */
             vigiar(e->xmap.window, topo_de(e->xmap.event));
@@ -751,7 +754,8 @@ static void tratar(XEvent *e) {
             if (j->x != c->x || j->y != c->y) {
                 double t = agora_s();
                 int ddx = j->x - c->x, ddy = j->y - c->y;
-                if (slide_s > 0 && j->mapeada && j->nasceu && !j->eh_dock && t - j->mov_t > 0.25 && abs(ddx) + abs(ddy) > 40) {
+                if (animar && slide_s > 0 && j->mapeada && j->nasceu && !j->eh_dock && !tela_cheia_de(j) &&
+                    (!j->forma_ok || j->forma_cheia) && t - j->mov_t > 0.15 && abs(ddx) + abs(ddy) > 24) {
                     j->ax = ddx; j->ay = ddy; j->slide_t0 = t;   /* salto grande e isolado: anima (arrasto continuo nao) */
                 } else j->slide_t0 = 0;
                 j->mov_t = t;
@@ -840,7 +844,14 @@ int main(int argc, char **argv) {
     if (getenv("TPC_HZ") && atof(getenv("TPC_HZ")) >= 10) quadro_s = 1.0 / atof(getenv("TPC_HZ"));
     if (getenv("TPC_SETTLE_MS")) settle_s = atof(getenv("TPC_SETTLE_MS")) / 1000.0;
     if (getenv("TPC_COR_MS")) cor_ms = atof(getenv("TPC_COR_MS"));
+    if (getenv("TPC_ANIM")) animar = atoi(getenv("TPC_ANIM")) != 0;
+    if (getenv("TPC_ABRIR_MS")) abrir_s = atof(getenv("TPC_ABRIR_MS")) / 1000.0;
     if (getenv("TPC_SLIDE_MS")) slide_s = atof(getenv("TPC_SLIDE_MS")) / 1000.0;
+    if (abrir_s < 0) abrir_s = 0;
+    if (abrir_s > 0.4) abrir_s = 0.4;
+    if (slide_s < 0) slide_s = 0;
+    if (slide_s > 0.4) slide_s = 0.4;
+    if (!animar) { abrir_s = 0; slide_s = 0; }
     if (getenv("TPC_RENOMEAR")) renomear = atoi(getenv("TPC_RENOMEAR"));
     if (getenv("TPC_BP")) backpressure = atoi(getenv("TPC_BP"));
     if (getenv("TPC_VERIFICAR")) verificar = atoi(getenv("TPC_VERIFICAR"));
@@ -849,7 +860,7 @@ int main(int argc, char **argv) {
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = ao_usr1; sigaction(SIGUSR1, &sa, NULL);   /* sem SA_RESTART: acorda o select() */
     XSelectInput(d, raiz, SubstructureNotifyMask | StructureNotifyMask | ExposureMask | PropertyChangeMask);
     ressincronizar();      /* varredura inicial: janelas que ja estavam na tela (e a ordem delas) */
-    printf("TooPrettyComposer no ar: opacidade %.2f, sem sombra, sem blur, so bonito. (dano parcial, %.0f quadros/s)\n", opacidade, 1.0 / quadro_s);
+    printf("TooPrettyComposer no ar: opacidade %.2f, sem sombra, sem blur, so bonito. (dano parcial, %.0f quadros/s, animacoes %s)\n", opacidade, 1.0 / quadro_s, animar ? "ligadas" : "desligadas");
     fflush(stdout);
     causa_tela = 0; tela_toda();
     /* Sem relogio: so pinta quando ha dano; sem dano o select() dorme. Os quadros saem numa grade de quadro_s

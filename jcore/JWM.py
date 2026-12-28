@@ -33,8 +33,12 @@ from jcore.jtile import Arvore, vizinho  # mosaico em árvore
 try:  # sons da interface (opcional): sem o jsom.py/assets, silêncio
     from jcore import jsom
     _tocar = jsom.tocar
+    _tocar_mosaico = jsom.tocar_mosaico
 except ImportError:
     def _tocar(_nome):
+        return False
+
+    def _tocar_mosaico(_direcao):
         return False
 
 try:
@@ -1446,7 +1450,7 @@ class JWM:
         if tree.mover(c.wid, direction):         # regra estilo Sway (jtile.Arvore.mover)
             self.arrange()
             self.focus(c.wid)
-            _tocar("mosaico")   # ar em movimento, sem corpo de pop
+            _tocar_mosaico(direction)   # toque suave da setinha, depois de arrumar
             return
         alvo = vizinho({t.wid: t.geom for t in tile}, c.wid, direction)
         if alvo is None:
@@ -1454,7 +1458,7 @@ class JWM:
         tree.trocar(c.wid, alvo)
         self.arrange()
         self.focus(c.wid)
-        _tocar("mosaico-alt")
+        _tocar_mosaico(direction)
 
     def resize_tiling(self, direction: str) -> None:
         if self.active not in self.clients:

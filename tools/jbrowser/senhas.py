@@ -26,8 +26,24 @@ def origem(url):
     return f"{p.scheme}://{host}"
 
 
+# Login Google/YouTube se mantem por cookie de sessao persistente no
+# perfil do JBrowser, nao por senha guardada: nunca oferecer salvar aqui.
+_SESSAO_SEM_SENHA = ("google.com", "youtube.com", "youtu.be",
+                     "google.com.br", "youtube-nocookie.com")
+
+
+def sessao_sem_senha(url):
+    try:
+        host = (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return any(host == dominio or host.endswith("." + dominio)
+               for dominio in _SESSAO_SEM_SENHA)
+
+
 def pode_oferecer(url, usuario, senha):
-    return bool(origem(url) and usuario and senha)
+    return bool(origem(url) and usuario and senha
+                and not sessao_sem_senha(url))
 
 
 class Cofre:

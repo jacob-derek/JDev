@@ -1,7 +1,9 @@
 """Sons da interface (jcore/jsom.py): assets, comando do player e disparo sem bloquear."""
 import os
+import struct
 import subprocess
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
@@ -73,6 +75,55 @@ class TestJsom(unittest.TestCase):
         jsom._player, jsom._player_procurado = "paplay", True
         with mock.patch.dict(os.environ, {"JDEV_SONS": "0"}):
             self.assertFalse(jsom.tocar("intro", popen=popen))
+        popen.assert_not_called()
+
+    def test_mosaico_tem_um_toque_suave_por_direcao(self):
+        esperado = {"up": "tile-suave-cima.wav", "right": "tile-suave-direita.wav",
+                    "left": "tile-suave-esquerda.wav", "down": "tile-suave-baixo.wav",
+                    "k": "tile-suave-cima.wav", "l": "tile-suave-direita.wav",
+                    "h": "tile-suave-esquerda.wav", "j": "tile-suave-baixo.wav"}
+        for direcao, arquivo in esperado.items():
+            with self.subTest(direcao=direcao):
+                nome = jsom.MOSAICO_DIRECOES[direcao]
+                self.assertEqual(jsom.SONS[nome], arquivo)
+        self.assertEqual(len({jsom.SONS[jsom.MOSAICO_DIRECOES[d]]
+                              for d in ("up", "right", "left", "down")}), 4)
+        for direcao in ("up", "right", "left", "down"):
+            caminho = jsom.caminho(jsom.MOSAICO_DIRECOES[direcao])
+            with wave.open(str(caminho)) as w:
+                canais, taxa = w.getnchannels(), w.getframerate()
+                dados = w.readframes(w.getnframes())
+            valores = struct.unpack("<" + "h" * (len(dados) // 2), dados)
+            duracao = len(valores) / canais / taxa
+            pico = max(abs(v) for v in valores) / 32768
+            # Familia Cinnamon/Mint: toque de desktop, nao clique de jogo --
+            # mais longo e bem mais baixo que os antigos tic/tec/toc/tuc,
+            # e com ataque arredondado (os primeiros 5 ms nao estalam).
+            self.assertGreater(duracao, 0.18)
+            self.assertLess(duracao, 0.30)
+            self.assertLess(pico, 0.20)
+            ataque = max(abs(v) for v in valores[:int(taxa * 0.005) * canais]) / 32768
+            self.assertLess(ataque, pico * 0.35)
+
+    def test_mosaico_esquerda_e_direita_pendem_para_o_lado(self):
+        def energia(direcao):
+            caminho = jsom.caminho(jsom.MOSAICO_DIRECOES[direcao])
+            with wave.open(str(caminho)) as w:
+                dados = w.readframes(w.getnframes())
+            valores = struct.unpack("<" + "h" * (len(dados) // 2), dados)
+            return (sum(v * v for v in valores[0::2]),
+                    sum(v * v for v in valores[1::2]))
+
+        esq_l, esq_r = energia("left")
+        dir_l, dir_r = energia("right")
+        self.assertGreater(esq_l, esq_r)     # suave-esquerda pende para a esquerda
+        self.assertGreater(dir_r, dir_l)     # suave-direita pende para a direita
+
+    def test_tocar_mosaico_respeita_mudo_e_direcao_estranha(self):
+        popen = mock.Mock()
+        self.assertFalse(jsom.tocar_mosaico("diagonal", popen=popen))
+        with mock.patch.dict(os.environ, {"JDEV_SONS": "0"}):
+            self.assertFalse(jsom.tocar_mosaico("up", popen=popen))
         popen.assert_not_called()
 
     def test_player_que_falha_nao_levanta(self):

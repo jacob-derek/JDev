@@ -44,6 +44,12 @@ class TestSenhas(unittest.TestCase):
         self.assertFalse(senhas.pode_oferecer("https://exemplo.test", "", "senha-falsa"))
         self.assertFalse(senhas.pode_oferecer("https://exemplo.test", "fulano", ""))
         self.assertFalse(senhas.pode_oferecer("http://exemplo.test", "fulano", "senha-falsa"))
+        # Google/YouTube mantem sessao por cookie: nunca oferecer salvar senha
+        for url in ("https://accounts.google.com", "https://www.youtube.com",
+                    "https://music.youtube.com", "https://youtu.be"):
+            self.assertFalse(senhas.pode_oferecer(url, "fulano", "senha-falsa"), url)
+            self.assertTrue(senhas.sessao_sem_senha(url), url)
+        self.assertFalse(senhas.sessao_sem_senha("https://google.com.evil.test"))
 
     def test_sem_cofre(self):
         with mock.patch.dict(sys.modules, {"gi": None}), mock.patch("builtins.open") as abrir:
