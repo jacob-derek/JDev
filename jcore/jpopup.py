@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -332,6 +333,12 @@ except ImportError:   # sem o jtheme.py ao lado vale o Tokyo Night embutido
     GREEN, YELLOW, BLUE = "#9ece6a", "#e0af68", "#7aa2f7"
     GAP, PILL_H, BAR_FONT = 8, 34, 12
 
+import jcore.janim as janim
+
+_ACENTOS = ("FOCUS", "CYAN", "RED", "GREEN", "YELLOW", "BLUE")
+for _n in _ACENTOS:      # as mesmas cores "NES" da JBar, derivadas do tema
+    globals()[_n] = janim.viva(globals()[_n], bool(jtheme and getattr(jtheme, "PAPEL", False)))
+
 _NOMES_COR = (("BAR_BG", "DESK_BG"), ("PILL_BG", "PILL_BG"), ("PILL_HOVER", "PILL_HOVER"), ("LINE", "LINE"),
               ("FG", "FG"), ("DIM", "DIM"), ("FOCUS", "FOCUS"), ("CYAN", "CYAN"), ("RED", "RED"),
               ("GREEN", "GREEN"), ("YELLOW", "YELLOW"), ("BLUE", "BLUE"), ("DARK", "DARK"),
@@ -349,6 +356,8 @@ def recarregar_paleta(tema=None):
     g = globals()
     for aqui, no_tema in _NOMES_COR:
         g[aqui] = getattr(jtheme, no_tema)
+    for n in _ACENTOS:
+        g[n] = janim.viva(g[n], bool(getattr(jtheme, "PAPEL", False)))
     COR_GATO_CINZA = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
 
 
@@ -653,6 +662,73 @@ COR_GATO_CINZA = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
 MAX_CARTOES = 4
 
 
+class VigiaFora:
+    """Vê cliques (e Esc) em qualquer lugar da tela pelo XInput2, sem grab: o clique segue para o
+    programa clicado e o foco não muda."""
+    _d = None          # uma conexão só, reaproveitada entre aberturas
+
+    def __init__(self):
+        from Xlib import display
+        from Xlib.ext import xinput
+        self.xi = xinput
+        if VigiaFora._d is None:
+            d = display.Display()
+            # 2.2: eventos "raw" chegam mesmo quando outro programa (ou o JWM) segura o mouse
+            v = xinput.XIQueryVersion(display=d.display, opcode=d.display.get_extension_major(xinput.extname),
+                                      major_version=2, minor_version=2)
+            if (v.major_version, v.minor_version) < (2, 1):
+                d.close()
+                raise RuntimeError("XInput antigo")
+            VigiaFora._d = d
+        self.d = VigiaFora._d
+        self.raiz = self.d.screen().root
+        self.esc = self.d.keysym_to_keycode(0xff1b)
+        self.eventos()                      # descarta o que sobrou da vez anterior
+        self._pedir(xinput.RawButtonPressMask | xinput.RawKeyPressMask)
+
+    def _pedir(self, mascara):
+        self.raiz.xinput_select_events([(self.xi.AllMasterDevices, mascara)])
+        self.d.sync()
+
+    def eventos(self):
+        """[(x, y)] dos cliques e [None] para cada Esc desde a última chamada."""
+        saida = []
+        while self.d.pending_events():
+            ev = self.d.next_event()
+            tipo = getattr(ev, "evtype", None)
+            if tipo not in (self.xi.RawButtonPress, self.xi.RawKeyPress):
+                continue
+            detalhe = struct.unpack_from("=I", ev.data, 6)[0]
+            if tipo == self.xi.RawKeyPress:
+                if detalhe == self.esc:
+                    saida.append(None)
+            elif detalhe in (1, 2, 3):      # a roda do mouse não fecha
+                p = self.raiz.query_pointer()
+                saida.append((p.root_x, p.root_y))
+        return saida
+
+    def fechar(self):
+        try:
+            self._pedir(0)
+        except Exception:
+            pass
+
+
+def faixas_gaveta(x, largura, altura, raio=9):
+    """Recorte com cantos em degrau (poucos retângulos) da parte visível, de x até a borda direita."""
+    w = largura - x
+    if w <= 0:
+        return []
+    if w <= 2 * raio:
+        return [(x, raio, w, altura - 2 * raio)]
+    a, b, c = raio, raio * 2 // 3, raio // 3
+    saida = [(x, a, w, altura - 2 * a)]
+    for topo, alt, rec in ((0, c, b), (c, b - c, c), (b, a - b, 1)):
+        for y in (topo, altura - topo - alt):
+            saida.append((x + rec, y, w - 2 * rec, alt))
+    return saida
+
+
 class PainelCentral(PopupBase):
     """Relógio, calendário, últimas notificações (JToast), botões rápidos e volume, num canvas só
     (cápsulas arredondadas como as da JBar). Só lê o estado do JToast; para limpar, marcar como lido ou
@@ -690,12 +766,17 @@ class PainelCentral(PopupBase):
         self._t_abertura = time.monotonic()
         self._som_fechado = False
         self._tick_n = 0
+        self.anim = janim.Animador(self)
+        self._frac, self._y, self._fechando = 1.0, 0, False
+        self._blocos, self._marca, self._desl = [], 0, {}    # cascata: blocos do desenho e deslocamento
+        self._vistos = {(h.get("id"), h.get("n")) for h in self.toast.get("history", [])}
+        self._brilho = set()
+        self._vigia = self._job_vigia = self._involucro = self._dx = None
         self.gato = None
         if jcat and os.environ.get("JGATO", "1").strip() != "0":
             self.gato = jcat.Gato(skin=os.environ.get("JGATO_SKIN", "gatinha").strip().lower())
             self.gato.estado, self.gato.dir = "dorme", 1
         self.cv = tk.Canvas(self, bg=BAR_BG, highlightthickness=0, bd=0, width=W, height=100)
-        self.cv.pack(fill=tk.BOTH, expand=True)
         self.cv.bind("<Motion>", self._ao_mover)
         self.cv.bind("<Leave>", lambda e: self._definir_hover(None))
         self.cv.bind("<Button-1>", self._ao_clicar)
@@ -703,6 +784,9 @@ class PainelCentral(PopupBase):
         self.cv.bind("<ButtonRelease-1>", self._ao_soltar)
         self.bind("<FocusOut>", self._perdeu_foco)
         h = self._redesenhar(force=True)
+        for i, nome in enumerate(self._blocos):              # entra em cascata; cliques já valem
+            self.anim.ir(nome, 180, lambda t, n=nome: self._mover_bloco(n, self.S(56) * (1 - t)),
+                         atraso=170 + i * 22)       # depois da gaveta: um movimento de cada vez
         self.abrir(W, h)
         RADIOS.atualizar_async()
         self.after(700, self._marcar_lidas)
@@ -721,35 +805,77 @@ class PainelCentral(PopupBase):
             texto = texto[:-1]
         return texto.rstrip() + "…" if texto else ""
 
-    # ── abrir/fechar com deslize e fade curtos ──
+    # ── gaveta: a janela nasce no lugar final e NÃO muda de tamanho nem de posição (mover ou
+    #    redimensionar faz o compositor refazer tudo a cada quadro). Só o conteúdo anda, e o recorte
+    #    SHAPE revela da direita para a esquerda, sem nunca passar para o outro monitor.
     def _mostrar(self, w, h):
         self.update_idletasks()
         px = self.barra.winfo_rootx() + self.pill[0]
         py = self.barra.winfo_rooty() + self.pill[1] - self.S(6)
         x, y = limitar_popup(px, py - h, w, h, self.winfo_screenwidth(), self.winfo_screenheight(), py)
-        self._ancora, self._h = (x, py), h
-        self._desloc = self.S(14)
-        self.geometry(f"{w}x{h}+{x}+{y + self._desloc}")
+        self._ancora, self._h, self._y = (x, py), h, y
+        self.cv.place(x=w, y=0, width=w, height=h)
+        self.geometry(f"{w}x{h}+{x}+{y}")
         try:
-            self.attributes("-alpha", 0.0)
+            self.attributes("-alpha", 0.98)       # uma vez só, nunca por quadro
         except tk.TclError:
             pass
+        self._achar_involucro()
+        self._gaveta(0.0)                          # recortada a zero ANTES de aparecer
         self.deiconify()
         self.lift()
-        _tocar("painel-abrir")   # vuum acompanhando o deslize de entrada
-        self._entrar(time.monotonic(), x, y)
+        self.update_idletasks()
+        em_thread(_tocar, "painel-abrir")          # abrir processo não pode travar o primeiro quadro
+        self.anim.ir("gaveta", 190, self._gaveta)
 
-    def _entrar(self, t0, x, y):
+    def _achar_involucro(self):
+        """A janela que o Tk cria em volta, filha da raiz: é nela que o recorte vale."""
         try:
-            p = min(1.0, (time.monotonic() - t0) / 0.16)
-            e = 1 - (1 - p) ** 3
-            self.geometry(f"{self.W}x{self._h}+{x}+{y + int(self._desloc * (1 - e))}")
-            try:
-                self.attributes("-alpha", 0.98 * e)
-            except tk.TclError:
-                pass
-            if p < 1.0:
-                self.after(16, self._entrar, t0, x, y)
+            self.winfo_pointerxy()                 # ida e volta: a janela já existe no servidor
+            d = self._tela_recorte()
+            w = d.create_resource_object("window", self.winfo_id())
+            while True:
+                pai = w.query_tree().parent
+                if not pai or pai.id == d.screen().root.id:
+                    break
+                w = pai
+            self._involucro = w
+        except Exception as exc:                   # sem python-xlib/SHAPE: desliza sem recorte
+            print(f"JBar: painel sem recorte ({exc!r})", file=sys.stderr)
+
+    _d_recorte = None
+
+    @classmethod
+    def _tela_recorte(cls):
+        if cls._d_recorte is None:
+            from Xlib import display
+            d = display.Display()
+            if not d.has_extension("SHAPE"):
+                raise RuntimeError("servidor X sem SHAPE")
+            d.set_error_handler(lambda *a: None)
+            cls._d_recorte = d
+        return cls._d_recorte
+
+    def _recortar(self):
+        if self._involucro is None:
+            return
+        from Xlib import X
+        from Xlib.ext import shape
+        self._involucro.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0,
+                                         faixas_gaveta(self._dx, self.W, self._h, self.S(9)))
+        self._d_recorte.flush()
+
+    def _gaveta(self, f):
+        """f = fração visível (0..1)."""
+        self._frac = f
+        dx = round(self.W * (1 - f))
+        if dx == self._dx:
+            return
+        self._dx = dx
+        try:
+            self.cv.place_configure(x=dx)
+            self.update_idletasks()
+            self._recortar()
         except tk.TclError:
             pass
 
@@ -758,18 +884,65 @@ class PainelCentral(PopupBase):
             return
         x, py = self._ancora
         _x, y = limitar_popup(x, py - h, self.W, h, self.winfo_screenwidth(), self.winfo_screenheight(), py)
-        self._h = h
+        self._h, self._y = h, y
+        self.cv.place_configure(height=h)
         self.geometry(f"{self.W}x{h}+{x}+{y}")
+        self.update_idletasks()
+        self._recortar()
+
+    # ── clicar fora fecha ──
+    def _vigiar(self):
+        self._job_vigia = None
+        try:
+            for onde in self._vigia.eventos():
+                if onde is None or not self._dentro(*onde):
+                    self.fechar()
+                    return
+            self._job_vigia = self.after(30, self._vigiar)
+        except tk.TclError:
+            pass
+        except Exception as exc:
+            print(f"JBar: painel: {exc!r}", file=sys.stderr)
+
+    def _dentro(self, px, py):
+        """Clique no próprio painel, ou no sino/relógio (a JBar alterna sozinha)."""
+        x, y = self._ancora[0], self._y
+        if x <= px < x + self.W and y <= py < y + self._h:
+            return True
+        b = self.barra
+        bx, by = b.winfo_rootx(), b.winfo_rooty()
+        if bx <= px < bx + b.winfo_width() and by <= py < by + b.winfo_height():
+            h = b._hit_em(px - bx)
+            return bool(h and h[0] in ("notif", "clock"))
+        return False
+
+    def _parar_vigia(self):
+        if self._job_vigia is not None:
+            try:
+                self.after_cancel(self._job_vigia)
+            except tk.TclError:
+                pass
+            self._job_vigia = None
+        if self._vigia is not None:
+            self._vigia.fechar()
+            self._vigia = None
 
     def _pegar_grab(self):
         # Sem grab: ele engoliria o clique no sino (que fecha o painel) e poderia travar o ponteiro.
-        # Clique fora = clique em outro widget da JBar (bind_all) ou FocusOut (outro programa).
+        # Clique fora e Esc: o VigiaFora vê sem pegar o foco. Só sem XInput2 caímos no jeito antigo.
         try:
-            self.focus_force()          # para o Esc funcionar
-        except tk.TclError:
-            pass
+            self._vigia = VigiaFora()
+            self._job_vigia = self.after(30, self._vigiar)
+        except Exception as exc:
+            print(f"JBar: painel sem vigia de cliques ({exc!r})", file=sys.stderr)
+            try:
+                self.focus_force()
+            except tk.TclError:
+                pass
 
     def _perdeu_foco(self, _e):
+        if self._vigia is not None:       # quem decide é o clique de verdade, não o foco
+            return
         if time.monotonic() - self._t_abertura < 0.6:
             return
         self.after(150, self._checar_foco)
@@ -794,10 +967,14 @@ class PainelCentral(PopupBase):
         except (tk.TclError, AttributeError):
             self.fechar()
 
-    def fechar(self):
+    def fechar(self, rapido=False):
+        if self._fechando:
+            return
+        self._fechando = True
         if not self._som_fechado:
             self._som_fechado = True
-            _tocar("painel-fechar")
+            em_thread(_tocar, "painel-fechar")
+        self._parar_vigia()
         if self._job is not None:
             try:
                 self.after_cancel(self._job)
@@ -806,7 +983,59 @@ class PainelCentral(PopupBase):
             self._job = None
         if getattr(self.barra, "painel", None) is self:
             self.barra.painel = None
-        super().fechar()
+        try:           # solta os atalhos globais já: um painel novo pode abrir durante a saída
+            for ev in ("<Button-1>", "<Button-2>", "<Button-3>", "<Escape>"):
+                self.unbind_all(ev)
+            visivel = bool(self.winfo_viewable())
+        except tk.TclError:
+            visivel = False
+        self.anim.parar()
+        if rapido or not visivel:
+            self._destruir()
+            return
+        de = self._frac          # volta pelo mesmo caminho
+        self.anim.ir("gaveta", 160, lambda t: self._gaveta(de * (1 - t)), fim=self._destruir)
+
+    def _destruir(self):
+        self._parar_vigia()
+        self.anim.parar()
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+    # ── cascata e notificação que chega ──
+    def _bloco(self, nome):
+        """Marca tudo o que foi desenhado desde o último bloco com a tag `nome`."""
+        itens = self.cv.find_all()
+        for item in itens[self._marca:]:
+            self.cv.addtag_withtag(nome, item)
+        self._marca = len(itens)
+        self._blocos.append(nome)
+
+    def _mover_bloco(self, nome, dx):
+        self.cv.move(nome, dx - self._desl.get(nome, 0), 0)
+        self._desl[nome] = dx
+
+    def _chegadas(self):
+        """Cartão novo desliza da direita e a moldura pisca. Nada aqui mexe no foco."""
+        for h in self.toast.get("history") or []:
+            chave, id_ = (h.get("id"), h.get("n")), h.get("id")
+            if chave in self._vistos:
+                continue
+            self._vistos.add(chave)
+            self.novas.add(id_)
+            self._brilho.add(id_)
+            self._sig = None
+            self._redesenhar()      # sem force: o painel cresce para CIMA, sem passar da barra
+            nome = f"n{id_}"
+            if nome not in self._blocos:       # não coube no painel
+                self._brilho.discard(id_)
+                continue
+            self.anim.ir(nome, 260, lambda t, n=nome: self._mover_bloco(n, self.W * (1 - t)))
+            self.anim.ir(("brilho", id_), 1600, lambda t, i=id_, a=h.get("urgencia", 1): self.cv.itemconfigure(
+                f"q{i}", outline=(RED if a >= 2 else FOCUS) if int(t * 7) % 2 == 0 else PILL_HOVER),
+                fim=lambda i=id_: (self._brilho.discard(i), self.cv.delete(f"q{i}")))
 
     # ── dados vivos ──
     def _tick(self):
@@ -820,6 +1049,7 @@ class PainelCentral(PopupBase):
                 self.gato.quadro_i ^= 1
             if self._tick_n % 20 == 0:
                 RADIOS.atualizar_async()
+            self._chegadas()
             self._redesenhar()
         except tk.TclError:
             return
@@ -887,7 +1117,7 @@ class PainelCentral(PopupBase):
     def _desenhar(self):
         cv, S, W, f = self.cv, self.S, self.W, self.f
         cv.delete("all")
-        self.hits = []
+        self.hits, self._blocos, self._marca = [], [], 0
         pad = GAP
         x1, x2 = pad, W - pad
         y = pad
@@ -898,6 +1128,9 @@ class PainelCentral(PopupBase):
         self._ret(x1, y, x2, y + h, PILL_BG)
         cv.create_text(x1 + S(18), y + S(8), text=agora.strftime("%H:%M"), font=f["hora"], fill=FG, anchor="nw")
         cv.create_text(x1 + S(20), y + h - S(14), text=data_extenso(hoje), font=f["data"], fill=DIM, anchor="sw")
+        for i, cor in enumerate((BLUE, CYAN, GREEN, YELLOW, RED, FOCUS)):     # tirinha do tema
+            cv.create_rectangle(x2 - S(76) + i * S(10), y + S(12), x2 - S(68) + i * S(10), y + S(20), fill=cor, outline="")
+        self._bloco("relogio")
         y += h + pad
 
         # RAM e CPU (saíram da barra)
@@ -905,6 +1138,7 @@ class PainelCentral(PopupBase):
         mw = (x2 - x1 - pad) / 2
         for i, (nome, chave) in enumerate((("RAM", "ram"), ("CPU", "cpu"))):
             self._medidor(nome, self.barra.dados.get(chave), x1 + i * (mw + pad), y, x1 + i * (mw + pad) + mw, y + h)
+        self._bloco("medidores")
         y += h + pad
 
         # calendário
@@ -928,6 +1162,7 @@ class PainelCentral(PopupBase):
                     self._ret(cx - S(15), cy - S(11), cx + S(15), cy + S(11), FOCUS, r=S(11))
                 cv.create_text(cx, cy, text=str(dia), font=f["norm"],
                                fill=ON_ACCENT if eh_hoje else (FG if atual else DIM))
+        self._bloco("calendario")
         y += h + pad
 
         # notificações
@@ -950,13 +1185,16 @@ class PainelCentral(PopupBase):
             self._ret(bx2 - larg, by1, bx2, by2, PILL_HOVER if self.hover == ("limpar", None) else LINE, r=S(11))
             cv.create_text(bx2 - larg / 2, (by1 + by2) / 2, text="limpar", font=f["peq_b"], fill=FG)
             self._hit(bx2 - larg, by1, bx2, by2, "limpar")
+        self._bloco("notificacoes")
         if n_cart:
             cy = y + cab
             for item in hist[:n_cart]:
                 self._cartao(item, x1 + S(8), cy, x2 - S(8), cy + ih)
+                self._bloco(f"n{item.get('id')}")
                 cy += ih + S(6)
         else:
             self._vazio((x1 + x2) / 2, y + cab, y + h)
+            self._bloco("vazio")
         y += h + pad
 
         # botões rápidos (3 colunas) + volume
@@ -975,6 +1213,9 @@ class PainelCentral(PopupBase):
         sx1 = x1 + col * (bw + g)
         sx2 = sx1 + span * bw + (span - 1) * g
         self._volume(sx1, y + lin_ * (bh + g), sx2, y + lin_ * (bh + g) + bh)
+        self._bloco("botoes")
+        for nome, dx in self._desl.items():        # redesenho no meio da cascata não perde o passo
+            cv.move(nome, dx, 0)
         y += (lin_ + 1) * (bh + g) - g + pad
         return int(y)
 
@@ -995,6 +1236,9 @@ class PainelCentral(PopupBase):
         urg = item.get("urgencia", 1)
         acento = RED if urg >= 2 else (DIM if urg == 0 else BLUE)
         self._ret(x1, y1, x2, y2, PILL_HOVER, r=S(12))
+        if item.get("id") in self._brilho:
+            cv.create_rectangle(x1 + 1, y1 + 1, x2 - 1, y2 - 1, outline=RED if urg >= 2 else FOCUS,
+                                width=S(2), tags=f"q{item.get('id')}")
         self._ret(x1 + S(7), y1 + S(10), x1 + S(11), y2 - S(10), acento, r=S(2))
         tx = x1 + S(22)
         largura = x2 - tx - S(12)
@@ -1210,7 +1454,7 @@ class PainelCentral(PopupBase):
             alvo = {"telas": ("tools/JScreens.py", "JScreens.py"), "foto": ("tools/JGrab.py", "JGrab.py"),
                     "energia": ("jcore/jbye.py",)}.get(id_)
             if alvo and abrir_destacado(achar_script(*alvo)):
-                self.after(50, self.fechar)       # a foto não pode sair com o painel na imagem
+                self.after(50, lambda: self.fechar(rapido=True))       # a foto não pode sair com o painel na imagem
 
     # ── redesenho só quando algo mudou ──
     def _redesenhar(self, force=False):

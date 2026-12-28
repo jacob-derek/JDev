@@ -67,6 +67,11 @@ try:  # painel central e estado do JToast; sem o jpopup.py a barra segue só sem
 except Exception as _exc:  # inclui ImportError de dependências do jpopup
     jpopup = None
     print(f"JBar: painel indisponível ({_exc!r})", file=sys.stderr)
+import jcore.janim as janim
+
+_ACENTOS = ("FOCUS", "MODE", "GREEN", "BLUE", "CYAN", "RED", "YELLOW")
+for _n in _ACENTOS:      # cores fortes "NES", sempre derivadas do tema ativo
+    globals()[_n] = janim.viva(globals()[_n], PAPEL)
 BAR_BG = DESK_BG   # o "vazio" entre as pílulas tem a cor do fundo do JDesk: parece transparente
 HOVER = PILL_HOVER
 
@@ -89,6 +94,8 @@ def recarregar_paleta() -> bool:
     try:
         importlib.reload(tema)
         novas = {n: getattr(tema, n) for n in _CORES_TEMA}
+        for n in _ACENTOS:
+            novas[n] = janim.viva(novas[n], novas["PAPEL"])
     except Exception as exc:              # tema quebrado: a barra continua com as cores que já tem
         print(f"JBar: não recarreguei o tema: {exc!r}", file=sys.stderr)
         return False
@@ -740,6 +747,10 @@ class StatusBar(tk.Canvas):
         self._tema_mtime = _tema_mtime()   # arquivo do tema: se mudar, a barra repinta
         self._tema_rev = None              # contador de recargas que o JWM publica no jwm-state.json
         self.job_toast = None
+        self.job_relogio = None
+        self.anim = janim.Animador(self)
+        self._hora_itens, self._hora_txt = [], ""   # um item por caractere de HH:MM:SS
+        self._ws_itens, self._ws_x, self._ws_alvo, self._ws_cy = (), None, None, 0
         self.gato = (jcat.Gato(skin=os.environ.get("JGATO_SKIN", "gatinha").strip().lower())
                      if (jcat and os.environ.get("JGATO", "1").strip() != "0") else None)
         self.escala_gato = max(2, round(BAR_FONT / 6))
@@ -781,11 +792,13 @@ class StatusBar(tk.Canvas):
         self.refresh()
         self.poll_estado()
         self.poll_toast()
+        self._tick_relogio()
         if self.gato:
             self._tick_gato()
 
     def stop(self):
-        for attr in ("job", "job_estado", "job_gato", "job_toast"):
+        self.anim.parar()
+        for attr in ("job", "job_estado", "job_gato", "job_toast", "job_relogio"):
             job = getattr(self, attr)
             if job:
                 try:
@@ -980,7 +993,7 @@ class StatusBar(tk.Canvas):
             return
         d, est = self.dados, self.estado
         compact = W < self.COMPACT_W
-        data, hora = time.strftime("%a %d %b|%H:%M").lower().split("|")
+        data, hora = time.strftime("%a %d %b|%H:%M:%S").lower().split("|")
         vol, muted = d.get("vol"), d.get("muted")
         if vol is None:
             vseg = [("VOL ", DIM, False), ("--", DIM, False)]
@@ -1015,7 +1028,7 @@ class StatusBar(tk.Canvas):
         janelas = d.get("janelas")                 # None = sem python-xlib: volta ao título da janela ativa
         titulo = "" if (compact or janelas is not None) else (est.get("title") or "")
         sig = (self.com_dock, self.gato_no_dock, W, self.n_ws, self.current, tuple(sorted(self.created)), self.modo, modo_wm, split, titulo, self._hover, d.get("kbd"), tuple(janelas) if janelas else (),
-               tuple(tuple(s) for _k, s in right), tuple(clock), sino_bg, sino_dnd, self.painel is not None)
+               tuple(tuple(s) for _k, s in right), tuple(clock[:-1]), sino_bg, sino_dnd, self.painel is not None)
         if not force and sig == self._sig:
             return
         self._sig = sig
@@ -1036,6 +1049,7 @@ class StatusBar(tk.Canvas):
             modos.append(([(f" {self.modo} ", DARK, True)], YELLOW))
         if split:
             modos.append(([("split ", DIM, False), (split, YELLOW, True)], None))
+        self._ws_itens = ()
         lista = janelas or []
         soma = sum(self._medir(sg) + 2 * BAR_PAD for _k, sg in right)
         direita_ini = W - BAR_GAP - soma - (len(right) - 1) * BAR_GAP if right else W
@@ -1049,16 +1063,15 @@ class StatusBar(tk.Canvas):
             for i in range(self.n_ws if wsw else 0):
                 tx1 = x + 4 + i * self.TAB_W
                 tx2 = tx1 + self.TAB_W
-                if i == self.current:
-                    self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, FOCUS)
-                    cor = ON_ACCENT
-                elif self._hover == ("tab", i):
+                if self._hover == ("tab", i) and i != self.current:
                     self._capsula(tx1 + 1, tx2 - 1, y1 + 3, y2 - 3, PILL_HOVER)
-                    cor = FG
-                else:
-                    cor = FG if i in self.created else DIM
-                self.create_text((tx1 + tx2) / 2, cy, text=str(i + 1), fill=cor, font=self.font_bold)
+                if i != self.current:      # pontinho: colorido se tem janela, miúdo se está vazio
+                    cores = (BLUE, GREEN, YELLOW, RED)
+                    cheio = i in self.created
+                    self._ponto((tx1 + tx2) / 2, cy, 4 if cheio else 2, cores[i % 4] if cheio else DIM)
                 self._hits.append((tx1, tx2, "tab", i))
+            if wsw and 0 <= self.current < self.n_ws:
+                self._marcador_ws(x + 4 + (self.current + 0.5) * self.TAB_W, cy)
             ix0 = x + (wsw - 4 if wsw else 4)
             for i, (wid, klass, ativa, tit) in enumerate(lista[:n_ic]):
                 ix = ix0 + i * self.ICON_W
@@ -1095,7 +1108,8 @@ class StatusBar(tk.Canvas):
         # ── relógio: centro ou direita, conforme o tema ──
         self._hits.append((cx, cx + cw, "clock", None))
         self._capsula(cx, cx + cw, y1, y2, PILL_HOVER if self._hover == ("clock", None) else PILL_BG)
-        self._texto(cx + BAR_PAD, cy, clock, clock=True)
+        hx = self._texto(cx + BAR_PAD, cy, clock[:-1], clock=True)
+        self._desenhar_hora(hx, cy, hora)
         relogio_ini = cx
 
         # ── sem python-xlib (janelas None): título da janela ativa entre os modos e o relógio ──
@@ -1112,6 +1126,77 @@ class StatusBar(tk.Canvas):
         melhor = max(vazios, key=lambda v: v[1] - v[0])
         self._livre = melhor if melhor[1] - melhor[0] > 0 else None
         self._desenhar_gato()
+
+    # ── pontinhos dos workspaces ──
+    def _ponto(self, cx, cy, r, cor):
+        """'Círculo' de pixels: duas barras cruzadas."""
+        p = max(1, r // 2)
+        return (self.create_rectangle(cx - r, cy - r + p, cx + r, cy + r - p, fill=cor, outline=""),
+                self.create_rectangle(cx - r + p, cy - r, cx + r - p, cy + r, fill=cor, outline=""))
+
+    def _forma_ws(self, x, estica=0.0):
+        meia, a, p, cy = 9 + estica, 5, 2, self._ws_cy
+        a_, b_ = self._ws_itens
+        self.coords(a_, x - meia, cy - a + p, x + meia, cy + a - p)
+        self.coords(b_, x - meia + p, cy - a, x + meia - p, cy + a)
+        self._ws_x = x
+
+    def _marcador_ws(self, alvo, cy):
+        """Marcador do workspace ativo: um item só, que desliza (e estica) até o novo lugar."""
+        self._ws_cy = cy
+        self._ws_itens = self._ponto(0, cy, 4, FOCUS)
+        if self._ws_x is None:
+            self._ws_x = self._ws_alvo = alvo
+        self._forma_ws(self._ws_x)
+        if alvo != self._ws_alvo:
+            self._ws_alvo, de = alvo, self._ws_x
+
+            def passo(t):
+                if self._ws_itens:
+                    self._forma_ws(de + (alvo - de) * t, estica=min(10, abs(alvo - de) / 4) * 4 * t * (1 - t))
+
+            self.anim.ir("ws", 220, passo)
+
+    # ── relógio com segundos: só o dígito que mudou se mexe ──
+    def _desenhar_hora(self, x, cy, hora):
+        self._hora_itens, self._hora_txt = [], hora
+        for i, c in enumerate(hora):
+            cor = DIM if i > 4 else FG
+            xi = x + self.clock_font_bold.measure(hora[:i])
+            novo = self.create_text(xi, cy, text=c, fill=cor, font=self.clock_font_bold, anchor="w")
+            velho = self.create_text(xi, cy, text="", fill=cor, font=self.clock_font_bold, anchor="w")
+            self._hora_itens.append((novo, velho, xi, cy, cor))
+
+    def _acertar_hora(self):
+        if not (self._visivel and getattr(self, "_hora_itens", None)):
+            return
+        hora = time.strftime("%H:%M:%S")
+        antes, self._hora_txt = self._hora_txt, hora
+        for i, (a, b) in enumerate(zip(antes, hora)):
+            if a != b:
+                self._trocar_digito(i, a, b)
+
+    def _tick_relogio(self):
+        try:
+            self._acertar_hora()
+        except tk.TclError:
+            return
+        except Exception as exc:          # o relógio nunca para
+            print(f"JBar: relógio: {exc!r}", file=sys.stderr)
+        self.job_relogio = self.after(int((1 - time.time() % 1) * 1000) + 5, self._tick_relogio)
+
+    def _trocar_digito(self, i, antigo, novo_c):
+        novo, velho, x, cy, cor = self._hora_itens[i]
+        self.itemconfigure(novo, text=novo_c)
+        self.itemconfigure(velho, text=antigo)
+
+        def passo(t):      # só a cor do próprio dígito, do fundo até ela: sem clarão de outra cor
+            self.coords(novo, x, cy + 5 * (1 - t))
+            self.itemconfigure(novo, fill=janim.misturar(PILL_BG, cor, 0.4 + 0.6 * t))
+            self.coords(velho, x, cy - 5 * t)
+            self.itemconfigure(velho, fill=janim.misturar(cor, PILL_BG, min(1.0, 2 * t)))
+
+        self.anim.ir(("digito", i), 140, passo, fim=lambda: self.itemconfigure(velho, text=""))
 
     ICON_W = 30
     ICON_ESC = 2
@@ -1256,6 +1341,7 @@ class StatusBar(tk.Canvas):
         try:
             self.dados = self.metrics.snapshot() if self.metrics else {}
             self._render()
+            self._acertar_hora()      # reserva: mesmo sem o timer do relógio, atraso máximo de 250 ms
         except tk.TclError:
             return
         self.job = self.after(250, self.refresh)
