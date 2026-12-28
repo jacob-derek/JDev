@@ -722,7 +722,14 @@ class Grade:
         if not self._fechada:
             self._timers_vencidos()
         if not self._fechada:
-            self._flush()
+            try:
+                self._flush()
+            except Exception:
+                # desenho/animação nunca pode matar o terminal: desliga a animação e segue
+                traceback.print_exc(file=sys.stderr)
+                self.animar = False
+                self._rol = self._queda = self._desliza = None
+                self._rol_pend, self._sobras, self._recopiar = 0, (), False
             self.d.flush()      # respostas de seleção, dono etc. saem antes de bloquear (Firefox desiste em 500 ms)
 
     def fechar(self):
@@ -890,8 +897,15 @@ class Grade:
         return p.pad + x * p.cw, p.pad + y * p.ch, larg * p.cw, p.ch
 
     def _poe(self, img, x, y):
-        self.pix.put_image(self.gc, x, y, img.width, img.height, self.X.ZPixmap, self._depth, 0,
-                           img.tobytes("raw", "BGRX"))
+        # fatiado como o _envia: um PutImage só estoura o tamanho máximo de pedido do X11
+        # (o campo de comprimento é CARD16) quando o retângulo da animação fica grande
+        maximo = self.d.display.info.max_request_length * 4 - 64
+        por_vez = max(1, maximo // (img.width * 4))
+        for y0 in range(0, img.height, por_vez):
+            hh = min(por_vez, img.height - y0)
+            parte = img.crop((0, y0, img.width, y0 + hh))
+            self.pix.put_image(self.gc, x, y + y0, img.width, hh, self.X.ZPixmap, self._depth, 0,
+                               parte.tobytes("raw", "BGRX"))
 
     def _sobrepor(self):
         p, agora = self.p, time.monotonic()
@@ -916,7 +930,10 @@ class Grade:
             (x0, y0), t0 = self._desliza
             cp = p.cursor_pos
             t = (agora - t0) / 0.07
-            if t >= 1 or not cp or not p._cel.get(cp[1]) or max(x0, cp[0]) >= p.colunas or y0 >= p.linhas:
+            # o cursor pode ter fugido para longe depois do início (Enter + enxurrada de saída
+            # dentro dos 70 ms): deslizar só vale para vizinho, senão o retângulo vira a tela
+            if (t >= 1 or not cp or not p._cel.get(cp[1]) or max(x0, cp[0]) >= p.colunas
+                    or y0 >= p.linhas or abs(cp[1] - y0) > 1 or abs(cp[0] - x0) > 8):
                 self._desliza = None
             else:
                 x1, y1, forma = cp

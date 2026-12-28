@@ -30,6 +30,12 @@ from typing import Optional
 from jcore.jmonitores import deslocamentos as _deslocamentos_monitores
 from jcore.jmonitores import prender_na_uniao as _prender_na_uniao
 from jcore.jtile import Arvore, vizinho  # mosaico em árvore
+try:  # sons da interface (opcional): sem o jsom.py/assets, silêncio
+    from jcore import jsom
+    _tocar = jsom.tocar
+except ImportError:
+    def _tocar(_nome):
+        return False
 
 try:
     from Xlib import X, XK, Xutil, display, error, protocol
@@ -270,6 +276,7 @@ class JWM:
         elif self.solo_bar:
             self._start_solo_bar()
         log.info("JWM iniciado em %dx%d; log: %s", self.width, self.height, LOG_PATH)
+        # A intro não toca aqui: quem toca é o jbirds, junto do bando voando.
 
     def _xerror(self, exc, request) -> None:
         # Clientes GUI podem destruir suas janelas entre um evento e o próximo.
@@ -867,6 +874,8 @@ class JWM:
             self.arrange()
             if c.workspace == self.current_ws:
                 self.focus(c.wid)
+            if not already_mapped:
+                _tocar("janela-abrir")   # pop curtinho; janelas já abertas no início não tocam
             log.info("Gerenciada: %s (0x%x)%s", c.title or c.wm_class or "sem título", wid,
                      " [flutuante]" if c.floating else "")
         except error.BadWindow:
@@ -942,7 +951,7 @@ class JWM:
                 JDEV_CACHE.mkdir(parents=True, exist_ok=True)
                 for nome in ("pronto", "cortina"):
                     (JDEV_CACHE / nome).unlink(missing_ok=True)
-                args = [sys.executable, str(script)] + (["--sem-ui"] if self.solo_bar else [])
+                args = [sys.executable, str(script), "--recarga"] + (["--sem-ui"] if self.solo_bar else [])
                 proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=open(LOG_PATH, "a"),
                                         stderr=subprocess.STDOUT, start_new_session=True)
                 self._recarga = {"t0": time.monotonic(), "proc": proc}
@@ -1437,6 +1446,7 @@ class JWM:
         if tree.mover(c.wid, direction):         # regra estilo Sway (jtile.Arvore.mover)
             self.arrange()
             self.focus(c.wid)
+            _tocar("mosaico")   # ar em movimento, sem corpo de pop
             return
         alvo = vizinho({t.wid: t.geom for t in tile}, c.wid, direction)
         if alvo is None:
@@ -1444,6 +1454,7 @@ class JWM:
         tree.trocar(c.wid, alvo)
         self.arrange()
         self.focus(c.wid)
+        _tocar("mosaico-alt")
 
     def resize_tiling(self, direction: str) -> None:
         if self.active not in self.clients:
@@ -1509,6 +1520,7 @@ class JWM:
         c.fullscreen = quer
         self._set_fs_state(c)
         self.arrange()
+        _tocar("mosaico-alt" if c.fullscreen else "mosaico")
 
     def switch_workspace(self, idx: int) -> None:
         idx = max(0, min(3, idx))

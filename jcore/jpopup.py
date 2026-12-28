@@ -356,6 +356,12 @@ try:   # a gatinha é a mesma da JBar (importada, nunca copiada)
     import jcore.jcatsprite as jcat
 except ImportError:
     jcat = None
+try:   # sons do painel (opcional): sem o jsom.py/assets, silêncio
+    from jcore import jsom as _jsom
+    _tocar = _jsom.tocar
+except ImportError:
+    def _tocar(_nome):
+        return False
 
 
 def achar_script(*candidatos, raiz=None):
@@ -682,6 +688,7 @@ class PainelCentral(PopupBase):
         self._slider = None
         self._job = None
         self._t_abertura = time.monotonic()
+        self._som_fechado = False
         self._tick_n = 0
         self.gato = None
         if jcat and os.environ.get("JGATO", "1").strip() != "0":
@@ -729,6 +736,7 @@ class PainelCentral(PopupBase):
             pass
         self.deiconify()
         self.lift()
+        _tocar("painel-abrir")   # vuum acompanhando o deslize de entrada
         self._entrar(time.monotonic(), x, y)
 
     def _entrar(self, t0, x, y):
@@ -787,6 +795,9 @@ class PainelCentral(PopupBase):
             self.fechar()
 
     def fechar(self):
+        if not self._som_fechado:
+            self._som_fechado = True
+            _tocar("painel-fechar")
         if self._job is not None:
             try:
                 self.after_cancel(self._job)

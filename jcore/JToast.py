@@ -41,7 +41,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -718,38 +717,29 @@ def achar_icone(nome) -> Optional[str]:
 _som = {"ultimo": 0.0}
 
 
-def _rodar(cmd):
-    try:
-        subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        pass
+try:  # som próprio do JDev (assets/sounds/notification.wav); sem ele, silêncio
+    from jcore import jsom as _jsom
+    _tocar = _jsom.tocar
+except ImportError:
+    def _tocar(_nome):
+        return False
 
 
 def tocar_som(urgencia):
-    """Som curto do tema freedesktop (canberra-gtk-play, ou paplay/pw-play). Baixa urgência é muda."""
+    """PaRám do JDev ao chegar notificação. Baixa urgência é muda; JTOAST_SOM=0 desliga."""
     if urgencia == 0 or os.environ.get("JTOAST_SOM", "1") == "0":
         return
     agora = time.monotonic()
-    if agora - _som["ultimo"] < 1.0:
+    if agora - _som["ultimo"] < 1.0:      # enxurrada não vira metralhadora de paRám
         return
     _som["ultimo"] = agora
-    evento = "dialog-warning" if urgencia >= 2 else "message"
-    cmd = None
-    if shutil.which("canberra-gtk-play"):
-        cmd = ["canberra-gtk-play", "-i", evento]
-    else:
-        for player in ("paplay", "pw-play"):
-            if not shutil.which(player):
-                continue
-            for ext in ("oga", "ogg", "wav"):
-                arq = f"/usr/share/sounds/freedesktop/stereo/{evento}.{ext}"
-                if os.path.exists(arq):
-                    cmd = [player, arq]
-                    break
-            if cmd:
-                break
-    if cmd:
-        threading.Thread(target=_rodar, args=(cmd,), daemon=True).start()
+    _tocar("notificacao")
+
+
+def _fechar_com_clique(gerente, nid):
+    """Clique de mouse grave ao fechar o cartão pelo × ou botão direito."""
+    _tocar("clique")
+    return gerente.fechar(nid, MOTIVO_CLIQUE)
 
 
 def _estado_path() -> str:
@@ -1157,7 +1147,7 @@ class Interface:
                  font=self.f_pequena, anchor="w").pack(side=tk.LEFT)
         x_btn = tk.Label(cab, text="×", bg=c["fundo"], fg=c["dim"], font=self.f_titulo, cursor="hand2")
         x_btn.pack(side=tk.RIGHT)
-        x_btn.bind("<Button-1>", lambda _e, i=n.id: self.g.fechar(i, MOTIVO_CLIQUE))
+        x_btn.bind("<Button-1>", lambda _e, i=n.id: _fechar_com_clique(self.g, i))
         x_btn.bind("<Enter>", lambda _e, w=x_btn: w.config(fg=c["fg"]))
         x_btn.bind("<Leave>", lambda _e, w=x_btn: w.config(fg=c["dim"]))
         especiais.add(x_btn)
@@ -1191,7 +1181,7 @@ class Interface:
         """Clique esquerdo = ação padrão do app + fecha; direito = só fecha."""
         if widget not in pular:
             widget.bind("<Button-1>", lambda _e, i=nid: self.g.clicar(i))
-            widget.bind("<Button-3>", lambda _e, i=nid: self.g.fechar(i, MOTIVO_CLIQUE))
+            widget.bind("<Button-3>", lambda _e, i=nid: _fechar_com_clique(self.g, i))
         for filho in widget.winfo_children():
             self._ligar_clique(filho, nid, pular)
 

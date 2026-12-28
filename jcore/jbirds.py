@@ -6,8 +6,9 @@
   3. quando o JDesk avisa (~/.cache/jdev/pronto), a cortina se desfaz em blocos e um bando de
      passarinhos atravessa o desktop já montado. Uma travessia só.
 
-    python3 jcore/jbirds.py             tela cheia (clique pula)
+    python3 jcore/jbirds.py             tela cheia (clique pula); intro toca com o bando
     python3 jcore/jbirds.py --sem-ui    o jwm-session cria o `pronto` (teto de 6 s)
+    python3 jcore/jbirds.py --recarga   cortina de troca de tema, sem som de intro
     JBIRDS=0                      desliga (no jwm-session)
 """
 from __future__ import annotations
@@ -345,7 +346,25 @@ def tocar(caminho: str) -> None:
         pass
 
 
-def rodar(sem_ui: bool = False) -> None:
+def _tocar_intro() -> bool:
+    """Vuum longo da abertura, disparado só quando o bando começa a voar.
+
+    Import preguiçoso e à prova de falha: rodando como script (`python3
+    jcore/jbirds.py`) o pacote `jcore` pode não estar no caminho, então cai
+    para o módulo irmão. Sem player/assets ou com JDEV_SONS=0, o jsom já
+    vira silêncio; qualquer outro erro também não pode derrubar a abertura.
+    """
+    try:
+        try:
+            from jcore import jsom
+        except ImportError:
+            import jsom  # type: ignore[no-redef]
+        return bool(jsom.tocar("intro"))
+    except Exception:
+        return False
+
+
+def rodar(sem_ui: bool = False, abertura: bool = True) -> None:
     cena = Cena()
 
     def fazer_bando(t0: float):
@@ -364,6 +383,7 @@ def rodar(sem_ui: bool = False) -> None:
     t0 = time.monotonic()
     fase = "carrega"                    # carrega (pontinhos) → revela (bando passa)
     aves, t_revela = [], 0.0
+    intro_pendente = False       # vira True no 1º quadro do voo; toca uma vez só, e só na abertura
     quadros, pior, anterior, travadas = 0, 0.0, time.monotonic(), 0
     cpu0 = time.process_time()
     ultimo_lift = 0.0
@@ -385,6 +405,7 @@ def rodar(sem_ui: bool = False) -> None:
                     cena.restantes = blocos(cena.W, cena.H)
                     total = len(cena.restantes)
                     aves = fazer_bando(t)            # o bando passa sobre o desktop já montado
+                    intro_pendente = abertura        # som junto do voo, nunca antes dele
             if fase == "revela":
                 alvo = int(total * min(1.0, (t - t_revela) / REVELA_S))
                 feitos = total - len(cena.restantes)
@@ -397,6 +418,9 @@ def rodar(sem_ui: bool = False) -> None:
                 cena.subir()
                 ultimo_lift = t
             cena.d.flush()
+            if intro_pendente:       # 1º quadro do bando já foi para a tela: agora o vuum
+                intro_pendente = False
+                _tocar_intro()
             agora = time.monotonic()
             travadas += (agora - anterior) > 0.15 and fase != "carrega"
             pior, anterior, quadros = max(pior, agora - anterior), agora, quadros + 1
@@ -420,7 +444,7 @@ def main(argv=None) -> int:
     if os.environ.get("JBIRDS", "1").strip() == "0" or "--saida" in argv:
         return 0           # a saída agora é o jbye
     try:
-        rodar(sem_ui="--sem-ui" in argv or "--sem-ui" in sys.argv)
+        rodar(sem_ui="--sem-ui" in argv, abertura="--recarga" not in argv)
     except Exception:       # enfeite: nunca atrapalha a sessão
         return 1
     return 0
