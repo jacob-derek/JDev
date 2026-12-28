@@ -103,6 +103,10 @@ class Pintor:
     def __init__(self, colunas, linhas, fonte_pt, fg, bg, pad, familia=None):
         self.fg, self.bg, self.pad = fg, bg, pad
         self.sel_bg, self.sel_fg = "#33467c", fg
+        self.cor_cursor = None    # None = fg
+        self.faixa = ()           # cores da tirinha pixel no respiro de cima
+        self.barra = None         # (início, tamanho) em fração: posição no histórico
+        self.extras = []          # retângulos sujos fora da grade de células
         self.familia = familia or os.environ.get("JFONTE", "monospace")
         self.branco = ((fg, bg, False, False, False, False), " ", None)
         self.runs = {}            # y -> runs atuais (para repintar sem o cliente)
@@ -260,7 +264,47 @@ class Pintor:
             self._pinta(y)
         self.sujas.clear()
         self.tudo = True
+        self.extras = []
+        if self.faixa or self.barra:
+            self.enfeitar()
         return self.linhas, self.colunas
+
+    # ── enfeites no respiro (nunca cobrem texto) ──
+    def enfeitar(self):
+        if self.pad < 6:
+            return
+        d, pad = self.draw, self.pad
+        for i, cor in enumerate(self.faixa):
+            d.rectangle([pad + i * 10, 2, pad + i * 10 + 9, 4], fill=cor)
+        x, h = self.larg - 5, max(1, self.alt - 2 * pad)
+        d.rectangle([x, pad, x + 3, pad + h - 1], fill=self.bg)
+        if self.barra:
+            ini, tam = self.barra
+            y = pad + int(h * ini)
+            d.rectangle([x, y, x + 3, y + max(6, int(h * tam)) - 1], fill=self.cor_cursor or self.fg)
+        self.extras = [(x, pad, 4, h)]
+        if self.faixa:
+            self.extras.append((pad, 2, len(self.faixa) * 10, 3))
+
+    def definir_barra(self, pos):
+        if pos != self.barra:
+            self.barra = pos
+            self.enfeitar()
+
+    def celula(self, x, y, cor=None, dy=0, forma=None):
+        """Imagem de uma célula já pintada, para as animações. forma="block": desenha o cursor."""
+        linha = self._cel[y]
+        (fg, bg, neg, ita, _s, _r), c, _ = linha[x]
+        w = 2 if x + 1 < len(linha) and linha[x + 1][1] == "" else 1
+        if forma == "block":
+            fg, bg = bg, self.cor_cursor or self.fg
+        img = Image.new("RGB", (self.cw * w, self.ch), bg)
+        g = self._glifos.get((c, neg, ita, w)) if c and c != " " else None
+        if g and g[0] == "m":
+            img.paste(cor or fg, (0, dy), g[1])
+        elif g:
+            img.paste(g[1], (0, dy), g[2])
+        return img
 
     def desenhar_linha(self, y, runs):
         self.runs[y] = runs
@@ -365,11 +409,17 @@ class Pintor:
         for i in range(x0, x1 + 1):
             forma = new[i][2]
             if forma:
-                cx = self.pad + i * cw
-                if forma == "bar":
-                    d.rectangle([cx, top, cx + 1, top + ch - 1], fill=self.fg)
+                cx, cor = self.pad + i * cw, self.cor_cursor or self.fg
+                if forma == "block":
+                    (_fg, bg, neg, ita, _s, _r), c, _ = new[i]
+                    larg = 2 if i + 1 < n and new[i + 1][1] == "" else 1
+                    d.rectangle([cx, top, cx + larg * cw - 1, top + ch - 1], fill=cor)
+                    if c and c != " " and c < "\U00100000":
+                        self._cola(c, bg, neg, ita, larg, cx, top)
+                elif forma == "bar":
+                    d.rectangle([cx, top, cx + 1, top + ch - 1], fill=cor)
                 else:
-                    d.rectangle([cx, top + ch - 2, cx + cw - 1, top + ch - 1], fill=self.fg)
+                    d.rectangle([cx, top + ch - 2, cx + cw - 1, top + ch - 1], fill=cor)
         s = self.sujas.get(y)
         if s:
             s[0], s[1] = min(s[0], x0), max(s[1], x1)
@@ -477,6 +527,15 @@ class _Xkb:
 
 class Grade:
     _vivas = []     # grades deste processo (colar entre painéis do JDesk)
+    # animações (desligadas por padrão): só mexem no que vai para a tela, nunca nas células
+    animar = False
+    _rol = None           # rolagem em curso: (deslocamento_px, início)
+    _rol_pend, _rol_t = 0, 0.0
+    _rolo = None          # pixmap auxiliar da rolagem
+    _queda = _desliza = _cur_ant = None
+    _sobras = ()          # retângulos com animação por cima, a restaurar
+    _acorda = _recopiar = False
+    _ultimo = 0.0         # hora do último quadro de animação
 
     def __init__(self, titulo="JGrid", colunas=80, linhas=24, fonte_pt=12,
                  fg="#a9b1d6", bg="#1a1b26", pad=8, classe=("jgrid", "JGrid"), pai=None):
@@ -508,7 +567,8 @@ class Grade:
             background_pixmap=X.NONE,
             event_mask=(X.ExposureMask | X.KeyPressMask | X.ButtonPressMask | X.ButtonReleaseMask
                         | X.PointerMotionMask | X.StructureNotifyMask | X.FocusChangeMask))
-        self.gc = self.janela.create_gc()
+        # sem NoExpose a cada copy_area: nas animações isso faria o laço girar sem dormir
+        self.gc = self.janela.create_gc(graphics_exposures=False)
         self.pix = None
         self._nova_pixmap()
         self.janela.set_wm_class(*classe)
@@ -540,7 +600,30 @@ class Grade:
         self.p.desenhar_linha(y, runs)
 
     def cursor(self, x, y, forma):
+        if forma:
+            ant = self._cur_ant
+            if self.animar and ant and ant != (x, y) and abs(ant[1] - y) <= 1:
+                self._desliza = (ant, time.monotonic())
+            self._cur_ant = (x, y)
         self.p.definir_cursor(x, y, forma)
+
+    def rolar(self, n):
+        """O conteúdo subiu n linhas (n < 0: desceu). Chamar depois de desenhar o quadro novo."""
+        if not self.animar or not n:
+            return
+        agora = time.monotonic()
+        recente, self._rol_t = agora - self._rol_t < 0.12, agora
+        if recente:             # enxurrada de saída: mostra na hora, sem animar
+            self._recopiar = self._recopiar or self._rol is not None
+            self._rol, self._rol_pend = None, 0
+        else:
+            self._rol_pend = n
+
+    def cair(self, x, y):
+        """A letra recém-ecoada em (x, y) cai no lugar."""
+        linha = self.p._cel.get(y)
+        if self.animar and linha and 0 <= x < len(linha):
+            self._queda = (x, y, linha[x][1], time.monotonic())
 
     def selecao(self, faixas):
         self.p.definir_selecao(faixas)
@@ -702,6 +785,10 @@ class Grade:
                 traceback.print_exc(file=sys.stderr)
 
     def _nova_pixmap(self):
+        if self._rolo is not None:
+            self._rolo.free()
+        self._rolo = self._rol = self._queda = self._desliza = self._cur_ant = None
+        self._rol_pend, self._sobras = 0, ()
         if self.pix is not None:
             try:
                 self.pix.free()
@@ -721,26 +808,134 @@ class Grade:
 
     def _flush(self):
         p = self.p
+        n, self._rol_pend = self._rol_pend, 0
+        if n and not p.tudo:
+            self._prepara_rolagem(n)          # guarda as linhas que vão sair, antes do upload
         if p.tudo:
-            self._envia(0, 0, p.larg, p.alt)
-            ux, uy, uw, uh = 0, 0, p.larg, p.alt
-        elif p.sujas:
-            rets = p.retangulos()
-            if not rets:
-                p.sujas.clear()
-                return
-            for r in rets:
-                self._envia(*r)
-            ux, uy = min(r[0] for r in rets), min(r[1] for r in rets)
-            uw = max(r[0] + r[2] for r in rets) - ux
-            uh = max(r[1] + r[3] for r in rets) - uy
+            rets = [(0, 0, p.larg, p.alt)]
+            self._rol, self._sobras = None, ()
         else:
-            return
-        # UM copy_area por ciclo: a janela (e o compositor) enxerga a atualização inteira de uma vez
-        self.janela.copy_area(self.gc, self.pix, ux, uy, uw, uh, ux, uy)
-        p.tudo = False
+            rets = (p.retangulos() if p.sujas else []) + p.extras
+        if self._rol or self._recopiar:       # o que tinha animação por cima volta ao normal
+            rets += self._sobras
+            self._sobras = ()
+        for r in rets:
+            self._envia(*r)
+        p.tudo, p.extras = False, []
         p.sujas.clear()
+        agora = time.monotonic()
+        animando = self._rol or self._queda or self._desliza or self._sobras
+        if animando and not rets and not self._recopiar and agora - self._ultimo < 0.015:
+            pass                              # nada novo e ainda não é hora do próximo quadro
+        elif self._rol:
+            self._ultimo = agora
+            self._quadro_rolagem(bool(rets))
+        else:
+            self._ultimo = agora
+            if self._recopiar:
+                rets.append((0, 0, p.larg, p.alt))
+            self._recopiar = False
+            rets += self._sobrepor()
+            if rets:
+                # UM copy_area por ciclo: a janela (e o compositor) enxerga a atualização inteira de uma vez
+                ux, uy = min(r[0] for r in rets), min(r[1] for r in rets)
+                uw = max(r[0] + r[2] for r in rets) - ux
+                uh = max(r[1] + r[3] for r in rets) - uy
+                self.janela.copy_area(self.gc, self.pix, ux, uy, uw, uh, ux, uy)
         self.d.flush()
+        if (self._rol or self._queda or self._desliza or self._sobras) and not self._acorda:
+            self._acorda = True
+            self.depois(16, self._acordou)
+
+    def _acordou(self):
+        self._acorda = False      # o próximo passo() chama _flush e desenha o quadro
+
+    # ── rolagem: tudo é cópia dentro do servidor, nenhum pixel reenviado por quadro ──
+    def _area_texto(self):
+        p = self.p
+        return p.pad, p.larg - p.pad, p.linhas * p.ch      # y, largura (sem a barra), altura
+
+    def _prepara_rolagem(self, n):
+        p = self.p
+        y, w, h = self._area_texto()
+        s = min(abs(n), max(1, p.linhas // 2)) * p.ch
+        if s >= h or w <= 0:
+            return
+        if self._rolo is None:
+            self._rolo = self.janela.create_pixmap(p.larg, p.alt * 2, self._depth)
+        if n > 0:     # sobe: [linhas antigas do topo][quadro novo]
+            self._rolo.copy_area(self.gc, self.pix, 0, y, w, s, 0, 0)
+            self._rol = (s, time.monotonic())
+        else:         # desce: [quadro novo][linhas antigas do fim]
+            self._rolo.copy_area(self.gc, self.pix, 0, y + h - s, w, s, 0, h)
+            self._rol = (-s, time.monotonic())
+        self._queda = self._desliza = None
+
+    def _quadro_rolagem(self, mudou):
+        s, t0 = self._rol
+        y, w, h = self._area_texto()
+        if mudou:
+            self._rolo.copy_area(self.gc, self.pix, 0, y, w, h, 0, max(0, s))
+        t = min(1.0, (time.monotonic() - t0) / 0.09)
+        e = 1 - (1 - t) ** 3
+        off = round(s * e) if s > 0 else round(-s * (1 - e))
+        self.janela.copy_area(self.gc, self._rolo, 0, off, w, h, 0, y)
+        if t >= 1:
+            self._rol = None
+            self.janela.copy_area(self.gc, self.pix, 0, 0, self.p.larg, self.p.alt, 0, 0)
+
+    # ── letra caindo e cursor deslizando: só um pedacinho por quadro ──
+    def _ret_cel(self, x, y, larg=1):
+        p = self.p
+        return p.pad + x * p.cw, p.pad + y * p.ch, larg * p.cw, p.ch
+
+    def _poe(self, img, x, y):
+        self.pix.put_image(self.gc, x, y, img.width, img.height, self.X.ZPixmap, self._depth, 0,
+                           img.tobytes("raw", "BGRX"))
+
+    def _sobrepor(self):
+        p, agora = self.p, time.monotonic()
+        velhos, novos = list(self._sobras), []
+        for r in velhos:
+            self._envia(*r)
+        if self._queda:
+            x, y, c, t0 = self._queda
+            linha = p._cel.get(y)
+            t = (agora - t0) / 0.1
+            if t >= 1 or not linha or x >= len(linha) or linha[x][1] != c:
+                self._queda = None
+            else:
+                e = 1 - (1 - t) ** 3
+                a, b = (bytes.fromhex(v[1:]) for v in (p.cor_cursor or p.fg, linha[x][0][0]))
+                cor = tuple(round(i + (j - i) * e) for i, j in zip(a, b))
+                img = p.celula(x, y, cor=cor, dy=-round(p.ch * 0.45 * (1 - e)))
+                px, py = self._ret_cel(x, y)[:2]
+                self._poe(img, px, py)
+                novos.append((px, py, img.width, img.height))
+        if self._desliza:
+            (x0, y0), t0 = self._desliza
+            cp = p.cursor_pos
+            t = (agora - t0) / 0.07
+            if t >= 1 or not cp or not p._cel.get(cp[1]) or max(x0, cp[0]) >= p.colunas or y0 >= p.linhas:
+                self._desliza = None
+            else:
+                x1, y1, forma = cp
+                e = 1 - (1 - t) ** 3
+                bx, by = min(x0, x1), min(y0, y1)
+                rx, ry = self._ret_cel(bx, by)[:2]
+                rw = min(p.larg - rx, (abs(x1 - x0) + 1) * p.cw)
+                rh = min(p.alt - ry, (abs(y1 - y0) + 1) * p.ch)
+                img = p.fb.crop((rx, ry, rx + rw, ry + rh))
+                img.paste(p.celula(x1, y1), ((x1 - bx) * p.cw, (y1 - by) * p.ch))    # destino sem cursor
+                cx = round((x0 + (x1 - x0) * e - bx) * p.cw)
+                cy = round((y0 + (y1 - y0) * e - by) * p.ch)
+                larg, topo = {"bar": (2, 0), "underline": (p.cw, p.ch - 2)}.get(forma, (p.cw, 0))
+                ImageDraw.Draw(img).rectangle([cx, cy + topo, cx + larg - 1, cy + p.ch - 1],
+                                              fill=p.cor_cursor or p.fg)
+                self._poe(img, rx, ry)
+                novos.append((rx, ry, rw, rh))
+        self._sobras = tuple(novos)
+        return velhos + novos
 
     def _redimensionou(self, w, h):
         lin, col = self.p.ajustar(w, h)

@@ -36,6 +36,7 @@ Seleção com o mouse (guardada em linhas absolutas do histórico, então sobrev
 Códigos de saída: 0 ok, 2 flag desconhecida, 3 sem display (ou python-xlib ausente).
 """
 import codecs
+import colorsys
 import importlib
 import hashlib
 import os
@@ -104,6 +105,28 @@ except ImportError:
     }
 HEX_RE = re.compile(r"[0-9a-fA-F]{6}")
 
+ANIMAR = os.environ.get("JTERM_ANIM", "1") != "0"      # JTERM_ANIM=0 desliga as animações
+_CORES_NES = ("red", "green", "brown", "blue", "magenta", "cyan")
+
+
+def _viva(cor):
+    """Puxa a cor do tema para o lado do NES (mais saturada). Cinza e tema claro não mudam."""
+    r, g, b = (int(cor[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    if LIGHT or s < 0.12:
+        return cor
+    r, g, b = colorsys.hsv_to_rgb(h, min(1.0, s * 1.3), min(1.0, v * 1.04))
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def _paleta_nes(cores):
+    """Só os 12 acentos ANSI; preto, branco, texto e fundo ficam como o tema mandou."""
+    nomes = {p + n for p in ("", "bright") for n in _CORES_NES}
+    return {k: _viva(v) if k in nomes else v for k, v in cores.items()}
+
+
+COLOR_NAMES = _paleta_nes(COLOR_NAMES)
+
 
 def _tema_mtime():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -137,7 +160,7 @@ def _recarregar_paleta():
     LIGHT = _jtheme.LIGHT
     ANSI_BLACK_BG = _jtheme.ANSI_BLACK_BG
     ANSI_BLACK_FG = _jtheme.ANSI_BLACK_FG
-    COLOR_NAMES = dict(_jtheme.COLOR_NAMES)
+    COLOR_NAMES = _paleta_nes(_jtheme.COLOR_NAMES)
     DEFAULT_KEY = (DEFAULT_FG, DEFAULT_BG, False, False, False, False)
     novas = {**COLOR_NAMES, "__fg": DEFAULT_FG, "__bg": DEFAULT_BG, "__sel": SELECT_BG}
     mapa = {}
@@ -407,6 +430,10 @@ class PtyPane:
                            fg=DEFAULT_FG, bg=DEFAULT_BG, pad=PAD,
                            classe=("jshell", "JShell"), pai=pai)
         self.grade.p.sel_bg, self.grade.p.sel_fg = SELECT_BG, DEFAULT_FG
+        self.grade.animar = ANIMAR
+        self._vestir()
+        self._digitado = None     # (caractere, hora) à espera do eco
+        self._rolou = 0           # linhas que saíram pelo topo desde o último desenho
         self.update_metrics()
 
         # Seleção própria (o "sel" nativo do Tk some quando o Text é redesenhado/rolado):
@@ -538,7 +565,7 @@ class PtyPane:
         self._dcs = None          # pedaços do DCS aberto (None = fora de DCS)
         self._dcs_tam = 0
         self.last_cursor_y = 0
-        self.cur_forma, self.cur_pisca, self.cur_on = "block", False, True
+        self.cur_forma, self.cur_pisca, self.cur_on = "block", ANIMAR, True
         self._cur_pos = None
         self._blink_job = getattr(self, "_blink_job", None)    # não perde o timer ao reiniciar o emulador
         self.sel_a = self.sel_b = self._anchor = self._origin = None
@@ -670,7 +697,15 @@ class PtyPane:
     def calc_size(self):
         return max(5, self.grade.linhas), max(20, self.grade.colunas)
 
+    def _vestir(self):
+        """Cores do tema nos enfeites: cursor, tirinha pixel e barra de histórico."""
+        p = self.grade.p
+        p.cor_cursor = _viva(self.accent)
+        p.faixa = tuple(COLOR_NAMES[n] for n in _CORES_NES)
+        p.enfeitar()
+
     def reset_text_lines(self):
+        self._rolou = 0
         for y in range(self.rows):
             self.grade.desenhar_linha(y, [])
         self.line_cache.clear()
@@ -844,6 +879,7 @@ class PtyPane:
         pintor._cel.clear()
         pintor.fb.paste(DEFAULT_BG, (0, 0, pintor.larg, pintor.alt))
         pintor.tudo = True
+        self._vestir()
         self.style_cache.clear()
         self.color_cache.clear()
         self.line_cache.clear()
@@ -1022,7 +1058,10 @@ class PtyPane:
             if m.group(1):
                 self.set_alt_screen(m.group(1) == "h")
             else:
-                self.cur_forma, self.cur_pisca = decscusr(int(m.group(2) or 0))
+                ps = int(m.group(2) or 0)
+                self.cur_forma, self.cur_pisca = decscusr(ps)
+                if ps == 0:                  # padrão do JTerm: bloco, piscando se há animação
+                    self.cur_pisca = ANIMAR
                 self.cur_on = True
                 self.screen.dirty.add(self.screen.cursor.y)
             pos = m.end()
@@ -1056,6 +1095,8 @@ class PtyPane:
     def on_scroll_out(self, line):
         if self.alt_saved is not None:  # apps de tela cheia não alimentam o histórico
             return
+        if not self.offset:
+            self._rolou += 1
         self.history.append(self.line_runs(line, self.screen.columns))
         if len(self.history) > SCROLLBACK + 500:
             del self.history[:500]
@@ -1076,11 +1117,12 @@ class PtyPane:
         new = max(0, min(len(self.history), self.offset + delta))
         if new == self.offset:
             return
-        self.offset = new
+        andou, self.offset = new - self.offset, new
         self._sel_dirty = True
         if new == 0:
             self.screen.dirty.update(range(self.screen.lines))
         self.safe_render()
+        self.grade.rolar(-andou)
 
     def snap_bottom(self):
         if self.offset:
@@ -1143,10 +1185,7 @@ class PtyPane:
 
     def live_runs(self, y):
         s = self.screen
-        cur = s.cursor
-        bloco = self.cur_forma == "block" and self.cur_on     # barra/sublinhado são desenhados à parte
-        cx = cur.x if (not cur.hidden and cur.y == y and bloco) else -1
-        return self.line_runs(s.buffer[y], s.columns, cx)
+        return self.line_runs(s.buffer[y], s.columns)       # o cursor é desenhado pelo jgrid
 
     def draw_runs(self, y, runs):
         if self.line_cache.get(y) == runs:  # nada mudou: não mexe na grade
@@ -1195,13 +1234,31 @@ class PtyPane:
         if self._sel_dirty:
             self._apply_selection()
         self._atualizar_cursor()
+        total = len(self.history) + self.rows
+        self.grade.p.definir_barra(((len(self.history) - self.offset) / total, self.rows / total)
+                                   if self.offset else None)
+        if not self.offset:
+            rolou, self._rolou = self._rolou, 0
+            self.grade.rolar(rolou)
+            self._animar_letra()
+
+    def _animar_letra(self):
+        if not self._digitado:
+            return
+        c, hora = self._digitado
+        cur = self.screen.cursor
+        if time.monotonic() - hora > 0.4:        # sem eco (senha, vim em modo normal)
+            self._digitado = None
+        elif cur.x > 0 and self.screen.buffer[cur.y][cur.x - 1].data == c:
+            self._digitado = None
+            self.grade.cair(cur.x - 1, cur.y)
 
     # ── cursor: barra/sublinhado e piscar (DECSCUSR) ──
     def _esconder_cursor(self):
         self.grade.cursor(0, 0, None)
 
     def _atualizar_cursor(self):
-        """Barra e sublinhado são desenhados pelo jgrid; o bloco é a célula invertida."""
+        """O cursor (bloco, barra ou sublinhado) é desenhado pelo jgrid, por cima da célula."""
         try:
             cur = self.screen.cursor
             pos = (cur.x, cur.y)
@@ -1209,7 +1266,7 @@ class PtyPane:
                 self._cur_pos = pos
                 self.cur_on = True
             ativo = not self.destroyed and self.visible and not self.offset and not cur.hidden
-            if ativo and self.cur_forma in ("bar", "underline") and self.cur_on:
+            if ativo and self.cur_on:
                 self.grade.cursor(cur.x, cur.y, self.cur_forma)
             else:
                 self._esconder_cursor()
@@ -1225,10 +1282,7 @@ class PtyPane:
             return
         self.cur_on = not self.cur_on
         try:
-            y = self.screen.cursor.y
-            self.line_cache.pop(y, None)
-            self.screen.dirty.add(y)
-            self.safe_render()
+            self._atualizar_cursor()      # só o cursor; a linha não é refeita
         except Exception:
             pass
         if not self.destroyed and self.cur_pisca and self._blink_job is None:
@@ -1317,6 +1371,8 @@ class PtyPane:
 
         if seq:
             self.snap_bottom()
+            if seq == char and len(seq) == 1 and seq > " ":
+                self._digitado = (seq, time.monotonic())
             self.send(seq)
         return "break"
 
