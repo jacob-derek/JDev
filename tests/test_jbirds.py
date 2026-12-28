@@ -1,5 +1,7 @@
+import os
 import random
 import sys
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -52,6 +54,24 @@ class T(unittest.TestCase):
             a.periodo = 0.0
         self.assertFalse(j.passaram(aves, 0.5))
         self.assertTrue(j.passaram(aves, 30.0))
+
+    def test_intro_so_na_abertura(self):
+        # Recarga de tema usa a mesma cortina/bando, mas não repete a intro.
+        os.environ["JBIRDS"] = "1"
+        with mock.patch.object(j, "rodar") as rodar:
+            self.assertEqual(j.main(["--recarga"]), 0)
+            rodar.assert_called_once_with(sem_ui=False, abertura=False)
+        with mock.patch.object(j, "rodar") as rodar:
+            self.assertEqual(j.main([]), 0)
+            rodar.assert_called_once_with(sem_ui=False, abertura=True)
+        # Saída nem entra na cena: sem bando, sem intro.
+        with mock.patch.object(j, "rodar") as rodar:
+            self.assertEqual(j.main(["--saida"]), 0)
+            rodar.assert_not_called()
+
+    def test_tocar_intro_nunca_levanta(self):
+        with mock.patch.dict(sys.modules, {"jcore.jsom": mock.Mock(tocar=lambda nome: nome == "intro")}):
+            self.assertTrue(j._tocar_intro())
 
     def test_desligado(self):
         import os
