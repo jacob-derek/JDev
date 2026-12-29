@@ -2,6 +2,7 @@
 """Modo web do JBrowser: janela, barra, atalhos e perfil sao nossos; o WebKitGTK so renderiza."""
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
+import extras
 import jyt
 import senhas
 from abas import Abas
@@ -655,7 +657,10 @@ def aplicar_tema(Gtk, Gdk):
         estilo = Gtk.CssProvider()
         # barra e abas na mesma mono da pagina (JBROWSER_FONTE=padrao desliga)
         familia = fonte_atual()
-        fonte_gtk = (f"window {{ font-family: {pilha_fonte(familia)}; }}"
+        # sem a fonte de emoji aqui: o GTK mede width_chars pelo digito mais
+        # largo do conjunto, e o do emoji fazia a aba passar de 500 px
+        pilha_gtk = pilha_fonte(familia).replace(', "Noto Color Emoji"', "") if familia else ""
+        fonte_gtk = (f"window {{ font-family: {pilha_gtk}; }}"
                      "#barra entry { font-size: 14px; }"
                      "#abas button { font-size: 12px; }") if familia else ""
         apagado = T.get("secondary", T["fg"])
@@ -990,6 +995,7 @@ class Janela:
         except Exception:
             self.camada.set_sensitive(False)  # clique atravessa para o Entry
         self.barra.connect("changed", self.barra_mudou)
+        self.barra.connect("button-press-event", self.barra_clicada)
         self.barra.connect("notify::cursor-position", self.cursor_moveu)
         self.barra.connect("focus-in-event", self.barra_foco)
         self.barra.connect("focus-out-event", self.barra_sem_foco)
@@ -1022,9 +1028,91 @@ class Janela:
         self.win.connect("key-press-event", self.tecla)
         self.contexto.connect("download-started", self.download)
         self.win.show_all()
+        # a camada do cursor tem janela propria: so depois de criada da para
+        # deixar o clique atravessar (antes disso o GTK ignora o pedido)
+        janela_camada = self.camada.get_window()
+        if janela_camada is not None:
+            janela_camada.set_pass_through(True)
         self.aviso.hide()
         self._atualizar_botao_downloads()
+        self._iniciar_extras()
         self.nova_aba(url)
+
+    # ── :config, bloqueador e suspensao ──
+    def _iniciar_extras(self):
+        self.cfg, self.token = extras.carregar(), secrets.token_urlsafe(16)
+        self.suspensas, self.ligadas, self._vista = set(), set(), {}
+        self.contexto.register_uri_scheme("jbrowser", self.servir_config)
+        # "local": pagina da web nao consegue abrir nem incluir jbrowser://
+        self.contexto.get_security_manager().register_uri_scheme_as_local("jbrowser")
+        self.aplicar_bloqueador()
+        self.aplicar_cores()
+        self.GLib.timeout_add_seconds(60, self.suspender_paradas)
+
+    def servir_config(self, pedido):
+        acao = extras.aplicar_acao(pedido.get_uri(), self.cfg, self.token)
+        if acao == "mudou":
+            extras.salvar(self.cfg)
+            self.aplicar_bloqueador()
+            self.aplicar_cores()
+        elif acao == "limpar":
+            self.limpar_historico()
+        dados = extras.pagina(self.cfg, self.token, self.tema, acao).encode()
+        from gi.repository import Gio
+        fluxo = Gio.MemoryInputStream.new_from_bytes(self.GLib.Bytes.new(dados))
+        pedido.finish(fluxo, len(dados), "text/html")
+
+    def aplicar_bloqueador(self):
+        self.scripts.remove_all_filters()
+        if not self.cfg["bloqueador"]:
+            return
+
+        def pronto(loja, resultado):
+            try:
+                filtro = loja.save_finish(resultado)
+            except Exception:
+                self.avisar("O bloqueador nao carregou (confira bloqueio.txt).")
+                return
+            if self.cfg["bloqueador"]:  # pode ter sido desligado no meio
+                self.scripts.add_filter(filtro)
+
+        try:
+            loja = self.WebKit2.UserContentFilterStore.new(str(extras.BASE / "filtros"))
+            loja.save("anuncios", self.GLib.Bytes.new(extras.regras().encode()), None, pronto)
+        except Exception:
+            self.avisar("Este WebKit nao tem bloqueador de conteudo.")
+
+    def aplicar_cores(self):
+        """prefers-color-scheme dos sites (o WebKit segue esta opcao do GTK)."""
+        claro = bool(self.tema.get("light"))
+        escuro = self.cfg["escuro_sites"] or (self.cfg["tema_pc"] and not claro)
+        self.Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", escuro)
+
+    def limpar_historico(self):
+        """Cache e lista de downloads; cookies e logins ficam."""
+        tipos = self.WebKit2.WebsiteDataTypes
+        self.contexto.get_website_data_manager().clear(
+            tipos.MEMORY_CACHE | tipos.DISK_CACHE, 0, None, None)
+        self._downloads = [i for i in self._downloads if i.get("estado") == "baixando"]
+        self._salvar_downloads()
+
+    def suspender_paradas(self):
+        agora = time.monotonic()
+        for v in list(self.partes):
+            if v is self.view:
+                self._vista[v] = agora
+            elif v not in self.suspensas and extras.pode_suspender(
+                    agora - self._vista.get(v, agora), self.cfg["suspender_min"], v.get_uri(), False,
+                    v.is_loading() or v.is_playing_audio(), v in self.ligadas):
+                self.suspender(v)
+        return True
+
+    def suspender(self, v):
+        item, titulo, _icone = self.partes[v]
+        texto = titulo.get_child()
+        self.suspensas.add(v)
+        texto.set_text("z " + texto.get_text())
+        v.terminate_web_process()  # libera a memoria; recarrega ao voltar
 
     @property
     def view(self):
@@ -1060,7 +1148,7 @@ class Janela:
         rotulo = titulo.get_child()
         rotulo.set_ellipsize(self.Pango.EllipsizeMode.END)
         rotulo.set_width_chars(4)
-        rotulo.set_max_width_chars(24)
+        rotulo.set_max_width_chars(18)
         rotulo.set_xalign(0)
         fechar = self.botao("×", lambda *_: self.fechar_aba(v))
         fechar.get_style_context().add_class("fechar")
@@ -1072,6 +1160,9 @@ class Janela:
         item.pack_start(fechar, False, False, 0)
         item.show_all()
         self.partes[v] = (item, titulo, icone)
+        self._vista[v] = time.monotonic()
+        if relacionada:  # mesmo processo: suspender uma mataria a outra
+            self.ligadas.update((v, relacionada))
 
         v.connect("notify::title", self.estado)
         v.connect("notify::uri", self.estado)
@@ -1171,6 +1262,15 @@ class Janela:
         self._anim.update(de=x, para=x)
         self.camada.queue_draw()
         return False
+
+    def barra_clicada(self, barra, evento):
+        """Primeiro clique seleciona o endereco todo (digitar substitui);
+        com a barra ja focada, o clique posiciona o cursor como sempre."""
+        if evento.button != 1 or barra.has_focus():
+            return False
+        barra.grab_focus()
+        barra.select_region(0, -1)
+        return True
 
     def barra_sem_foco(self, *_):
         self._anim["letra"] = None
@@ -1664,7 +1764,12 @@ class Janela:
         redesenhar()
 
     def ativar(self, v):
+        if self.view in self.partes:
+            self._vista[self.view] = time.monotonic()  # saiu agora
         self.abas.ir(self.abas.itens.index(v))
+        if v in self.suspensas:
+            self.suspensas.discard(v)
+            v.reload()
         self.pilha.set_visible_child(v)  # inativas ocultas: WebKit freia rAF/timers
         if mudo_inativa():
             for outra in self.partes:
@@ -1690,6 +1795,9 @@ class Janela:
         self._sem_resposta.pop(v, None)
         self._favicons.pop(v, None)
         self.popups.esquecer(v)
+        self.suspensas.discard(v)
+        self.ligadas.discard(v)
+        self._vista.pop(v, None)
         sobrou = self.abas.fechar(v)
         self.partes.pop(v)[0].destroy()
         if not sobrou:
@@ -1950,14 +2058,17 @@ class Janela:
         if self.view is not None:
             sujas.add(self.view)
         for view in sujas:
-            if view not in self.partes:
+            if view not in self.partes or view in self.suspensas:
                 continue
             item, titulo, icone = self.partes[view]
             nome = view.get_title() or "nova aba"
             rotulo = ("⚠ " if view in self.travadas or view in self._sem_resposta
                       else "· " if view.is_loading() else "") + nome
-            if titulo.get_label() != rotulo:
-                titulo.set_label(rotulo)
+            # set_text no Label: Button.set_label recria o filho e perde o
+            # corte com "..." (a aba crescia com o titulo)
+            texto = titulo.get_child()
+            if texto.get_text() != rotulo:
+                texto.set_text(rotulo)
                 titulo.set_tooltip_text(nome)
             try:
                 favicon = view.get_favicon()
@@ -2002,6 +2113,10 @@ class Janela:
 
     def ir(self, texto):
         if not texto.strip():
+            return
+        if texto.strip() == ":config":
+            self.view.grab_focus()
+            self.nova_aba("jbrowser://config")
             return
         url = normalizar(texto)
         self.view.grab_focus()
