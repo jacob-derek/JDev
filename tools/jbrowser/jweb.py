@@ -2,8 +2,10 @@
 """Modo web do JBrowser: janela, barra, atalhos e perfil sao nossos; o WebKitGTK so renderiza."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
@@ -448,10 +450,59 @@ def abrir(url, forcar=None):
     return None
 
 
-def destino_livre(pasta, nome):
-    nome = Path(nome or "").name or "download"
+# extensoes que o xdg-open pode EXECUTAR ou instalar: o JBrowser nao abre
+EXECUTAVEIS = {".desktop", ".sh", ".bash", ".zsh", ".fish", ".py", ".pyw", ".pl", ".rb",
+               ".run", ".bin", ".appimage", ".jar", ".exe", ".msi", ".bat", ".cmd",
+               ".com", ".scr", ".ps1", ".vbs", ".xbps", ".deb", ".rpm", ".flatpakref"}
+
+
+def nome_seguro(nome):
+    """Nome sugerido pelo site: sem pasta, sem caractere de controle ou
+    inversor de texto (foto\u202egpj.exe), sem virar arquivo oculto e curto
+    o bastante para o sistema de arquivos."""
+    nome = Path(nome or "").name
+    nome = "".join(c for c in nome if c.isprintable()).strip().lstrip(".").strip()
+    base, ext = Path(nome).stem, Path(nome).suffix
+    ext = ext.encode()[:32].decode(errors="ignore")
+    base = base.encode()[:180].decode(errors="ignore")
+    return (base + ext) or "download"
+
+
+def pode_abrir(caminho):
+    """False para o que rodaria codigo ao abrir: extensao de programa,
+    bit de execucao, script com #! ou binario ELF."""
+    caminho = Path(caminho)
+    if caminho.suffix.lower() in EXECUTAVEIS:
+        return False
+    try:
+        if caminho.stat().st_mode & 0o111:
+            return False
+        with caminho.open("rb") as arq:
+            inicio = arq.read(4)
+    except OSError:
+        return False
+    return not (inicio.startswith(b"#!") or inicio == b"\x7fELF")
+
+
+def origem_sem_segredo(url):
+    """Origem de download sem usuario:senha, query (links assinados levam
+    token) nem fragmento. data:/blob: guardam so o esquema."""
+    try:
+        p = urlsplit(url or "")
+        if p.scheme not in ("http", "https", "file"):
+            return f"{p.scheme}:" if p.scheme else ""
+        host = p.netloc.rsplit("@", 1)[-1]
+        return f"{p.scheme}://{host}{p.path}"[:500]
+    except ValueError:
+        return ""
+
+
+def destino_livre(pasta, nome, ocupados=()):
+    """`ocupados`: caminhos de downloads em andamento que ainda podem nao
+    existir no disco (dois arquivos de mesmo nome ao mesmo tempo)."""
+    nome = nome_seguro(nome)
     destino, n = pasta / nome, 1
-    while destino.exists():
+    while destino.exists() or str(destino) in ocupados:
         destino = pasta / f"{Path(nome).stem} ({n}){Path(nome).suffix}"
         n += 1
     return destino
@@ -552,7 +603,7 @@ def _item_historico(item, carregando=False):
     progresso = item.get("progresso")
     progresso = min(1.0, max(0.0, _numero(progresso, -1)))
     return {"nome": nome, "caminho": caminho,
-            "origem": str(item.get("origem") or "")[:500],
+            "origem": origem_sem_segredo(str(item.get("origem") or "")),
             "tamanho": int(_numero(item.get("tamanho"), 0)) or None,
             "baixado": int(_numero(item.get("baixado"), 0)) or None,
             "progresso": progresso if progresso >= 0 else None,
@@ -585,6 +636,8 @@ def salvar_historico_downloads(itens, arquivo=None):
     try:
         arquivo.parent.mkdir(parents=True, exist_ok=True)
         temporario = arquivo.with_suffix(".tmp")
+        temporario.touch(mode=0o600)
+        temporario.chmod(0o600)  # historico de navegacao: so o dono le
         temporario.write_text(json.dumps(limpos[:DOWNLOADS_LIMITE],
                                          ensure_ascii=False), encoding="utf-8")
         temporario.replace(arquivo)
@@ -646,6 +699,50 @@ def aplicar_tema(Gtk, Gdk):
         return {}
 
 
+def arquivo_politica_cookies():
+    return Path.home() / ".local/share/jbrowser/cookies_politica"
+
+
+def politica_cookies_salva(env=None, arquivo=None):
+    """JBROWSER_COOKIES manda; sem ela, vale a ultima escolha feita na
+    janela de cookies (antes se perdia ao fechar)."""
+    env = os.environ if env is None else env
+    if not env.get("JBROWSER_COOKIES", "").strip():
+        try:
+            salvo = Path(arquivo or arquivo_politica_cookies()).read_text().strip()
+            if salvo in ("ALWAYS", "NO_THIRD_PARTY"):
+                return salvo
+        except OSError:
+            pass
+    return politica_cookies(env)
+
+
+def salvar_politica_cookies(politica, arquivo=None):
+    arquivo = Path(arquivo or arquivo_politica_cookies())
+    try:
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(politica)
+        return True
+    except OSError:
+        return False
+
+
+def usar_sandbox(env=None, procurar=shutil.which, rodar=subprocess.run):
+    """Sandbox do processo web (bubblewrap). So liga se as ferramentas
+    existem E o bwrap realmente roda neste kernel; senao toda aba morreria.
+    JBROWSER_SANDBOX=0 desliga."""
+    env = os.environ if env is None else env
+    if env.get("JBROWSER_SANDBOX", "").strip().lower() in ("0", "off", "nao", "não"):
+        return False
+    if not (procurar("bwrap") and procurar("xdg-dbus-proxy")):
+        return False
+    try:
+        return rodar(["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"],
+                     capture_output=True, timeout=2).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def criar_contexto(WebKit2):
     pastas = pastas_perfil()
     for pasta in (pastas["perfil"], pastas["dados"], pastas["cache"]):
@@ -665,6 +762,14 @@ def criar_contexto(WebKit2):
             base_data_directory=str(pastas["dados"]),
             base_cache_directory=str(pastas["cache"]))
     contexto = WebKit2.WebContext.new_with_website_data_manager(dados)
+    if usar_sandbox():  # precisa vir antes do primeiro processo web
+        try:
+            contexto.set_sandbox_enabled(True)
+        except Exception:
+            pass
+    else:
+        print("jbrowser: sandbox do processo web desligado "
+              "(instale bubblewrap e xdg-dbus-proxy)", file=sys.stderr)
     # WEB_BROWSER: cache HTTP/memoria de navegador de verdade (o padrao
     # document-viewer descarta cache e repaga o custo de JS pesado a cada
     # abertura; era parte da lentidao inicial do Muse)
@@ -680,7 +785,7 @@ def criar_contexto(WebKit2):
     # Google/YouTube sem guardar senha nenhuma. Nada limpa isto ao sair.
     cookies.set_persistent_storage(str(pastas["cookies"]),
                                    WebKit2.CookiePersistentStorage.SQLITE)
-    cookies.set_accept_policy(getattr(WebKit2.CookieAcceptPolicy, politica_cookies()))
+    cookies.set_accept_policy(getattr(WebKit2.CookieAcceptPolicy, politica_cookies_salva()))
     return contexto
 
 
@@ -760,6 +865,26 @@ def criar_ajustes(WebKit2):
     return ajustes
 
 
+class LimitePopups:
+    """window.open com clique passa sempre (login). Sem clique, no maximo
+    `maximo` por aba a cada `janela` segundos: segura bomba de popup."""
+
+    def __init__(self, maximo=3, janela=10.0):
+        self.maximo, self.janela, self.quando = maximo, janela, {}
+
+    def permitir(self, aba, gesto, agora=None):
+        if gesto:
+            return True
+        agora = time.monotonic() if agora is None else agora
+        recentes = [t for t in self.quando.get(aba, []) if agora - t < self.janela]
+        ok = len(recentes) < self.maximo
+        self.quando[aba] = recentes + [agora] if ok else recentes
+        return ok
+
+    def esquecer(self, aba):
+        self.quando.pop(aba, None)
+
+
 class Janela:
     barra_de = None
     pergunta_aberta = False  # "salvar senha?" sobrevive a troca de aba
@@ -771,6 +896,13 @@ class Janela:
             raise FaltaDependencia("Sem tela grafica (DISPLAY).")
         from gi.repository import GdkPixbuf, GLib, Pango
         self.GLib, self.Pango, self.GdkPixbuf = GLib, Pango, GdkPixbuf
+        try:  # o Pango ja tem a lista de fontes: nao abrir o fc-list na partida
+            from gi.repository import PangoCairo
+            nomes = [f.get_name() for f in PangoCairo.FontMap.get_default().list_families()]
+            if nomes:
+                _fonte_cache["familias"] = sorted(nomes)
+        except Exception:
+            pass  # sem isto, familias_instaladas() usa fc-list
         self.tema = aplicar_tema(Gtk, Gdk)
         self.contexto = criar_contexto(WebKit2)
         self.ajustes = criar_ajustes(WebKit2)
@@ -780,6 +912,7 @@ class Janela:
         self._favicons, self.travadas, self._aviso_trava = {}, set(), False
         self._sem_resposta = {}  # view -> quando parou de responder (watchdog)
         self.partes = {}  # view -> (caixa da aba, botao do titulo)
+        self.popups, self._cofre_ocupado = LimitePopups(), set()
         self._cookies = []  # objetos Soup.Cookie vivos p/ apagar; valor nunca vai p/ UI
         self._cookies_dialogo = None
         self._downloads = carregar_historico_downloads()  # recentes, tipo Firefox
@@ -948,7 +1081,7 @@ class Janela:
         v.connect("load-changed", self.carregou)
         # popup/redirect de login (window.open do Google e afins) vira aba
         # relacionada nossa, mesmo contexto/perfil: a sessao fecha aqui
-        v.connect("create", lambda pai, _acao: self.nova_aba(relacionada=pai))
+        v.connect("create", self.criar_popup)
         v.connect("close", self.fechar_aba)
         v.connect("permission-request", lambda _v, pedido: pedido.deny() or True)
         v.connect("decide-policy", self.politica)
@@ -979,6 +1112,16 @@ class Janela:
             self.barra.grab_focus()
             self.barra.select_region(0, -1)
         return v
+
+    def criar_popup(self, pai, acao):
+        try:
+            gesto = acao.is_user_gesture()
+        except Exception:
+            gesto = True  # sem a API, nao arrisca quebrar login
+        if not self.popups.permitir(pai, gesto):
+            self.avisar("Popups demais sem clique: bloqueei os proximos desta aba.")
+            return None
+        return self.nova_aba(relacionada=pai)
 
     # ── efeito de escrita da barra (mesmo do JRun/JTerm) ──
     def _x_cursor(self, pos):
@@ -1236,6 +1379,7 @@ class Janela:
             try:
                 self._gerente_cookies().set_accept_policy(
                     getattr(self.WebKit2.CookieAcceptPolicy, politica))
+                salvar_politica_cookies(politica)
                 status.set_text("Terceiros ligados: login entre dominios mantem sessao."
                                 if botao.get_active() else
                                 "Terceiros desligados: alguns logins podem cair.")
@@ -1442,6 +1586,9 @@ class Janela:
             if not caminho.is_file():
                 status.set_text("Esse arquivo nao esta mais la (movido ou apagado).")
                 return
+            if not pode_abrir(caminho):
+                status.set_text("Isso pode executar codigo: nao abro daqui. Confira pela pasta.")
+                return
             if not self._abrir_caminho(caminho):
                 status.set_text("Nao consegui abrir o arquivo.")
 
@@ -1532,6 +1679,8 @@ class Janela:
         self.estado(v)
         if v in self.travadas:
             self.travou(v, None)
+        elif v in self._sem_resposta:  # travou enquanto estava em segundo plano
+            self._confirmar_trava(v)
         self.oferecer_preencher(v)
 
     def fechar_aba(self, v):
@@ -1540,6 +1689,7 @@ class Janela:
         self.travadas.discard(v)
         self._sem_resposta.pop(v, None)
         self._favicons.pop(v, None)
+        self.popups.esquecer(v)
         sobrou = self.abas.fechar(v)
         self.partes.pop(v)[0].destroy()
         if not sobrou:
@@ -1582,15 +1732,19 @@ class Janela:
         v.grab_focus()
         self.estado(v)
 
-    def travou(self, v, _motivo):
+    def travou(self, v, motivo):
         # processo web morreu (crash/memoria): o ultimo quadro fica congelado
         # e parece so "nao mexe". Marca a aba e oferece recuperar na hora.
+        razoes = getattr(self.WebKit2, "WebProcessTerminationReason", None)
+        pedido = getattr(razoes, "TERMINATED_BY_API", None)
+        if pedido is not None and motivo == pedido:
+            return  # fomos nos, no "Recarregar aba": nao avisar de novo
         self.travadas.add(v)
         self.estado(v)
         if v is self.view:
-            self._aviso_trava = True
             self.avisar("O processo desta aba morreu e a pagina congelou.",
                         [("Recarregar aba", lambda: self.recarregar_aba(v))])
+            self._aviso_trava = True  # depois do avisar(), que zera a marca
 
     def abrir_firefox(self, v):
         """Saida de emergencia: mesma pagina no Firefox, sem fechar a aba."""
@@ -1607,8 +1761,7 @@ class Janela:
             return
         if responde:
             self._sem_resposta.pop(v, None)
-            if self._aviso_trava:
-                self._aviso_trava = False
+            if self._aviso_trava and v is self.view:
                 self.fechar_aviso()
             self.estado(v)
             return
@@ -1626,7 +1779,6 @@ class Janela:
         if v not in self._sem_resposta or v not in self.partes:
             return False  # voltou a responder (ou a aba fechou) a tempo
         if v is self.view and not self._aviso_trava:
-            self._aviso_trava = True
             texto = ("O Chess.com parou de responder. Recarregar pode "
                      "reconectar na partida; no Firefox ela continua de la."
                      if eh_chess(v.get_uri()) else
@@ -1634,6 +1786,7 @@ class Janela:
             self.avisar(texto,
                         [("Recarregar aba", lambda: self.recarregar_aba(v)),
                          ("Abrir no Firefox", lambda: self.abrir_firefox(v))])
+            self._aviso_trava = True
         return False
 
     def falhou(self, v, _evento, _uri, erro):
@@ -1668,7 +1821,7 @@ class Janela:
         self.aviso.show_all()
 
     def fechar_aviso(self):
-        self.pergunta_aberta = False
+        self.pergunta_aberta = self._aviso_trava = False
         for w in self.aviso.get_children():
             w.destroy()
         self.aviso.hide()
@@ -1684,13 +1837,38 @@ class Janela:
         onde = senhas.origem(url)
 
         def salvar():
-            try:
-                self.cofre.salvar(onde, usuario, senha)
-            except senhas.CofreIndisponivel as e:
-                self.avisar(str(e))
+            self._no_cofre(("salvar", onde, usuario),
+                           lambda: self.cofre.salvar(onde, usuario, senha))
 
-        self.avisar(f"Salvar senha de {usuario} para {onde}?", [("Salvar", salvar)])
+        # site antes do usuario: nome comprido (a pagina escolhe) nao o esconde
+        self.avisar(f"Salvar senha para {onde}? Usuario: {usuario[:60]}", [("Salvar", salvar)])
         self.pergunta_aberta = True
+
+    def _no_cofre(self, chave, tarefa, pronto=None):
+        """libsecret trancado espera o dialogo de desbloqueio: roda em
+        thread e so o resultado volta para a thread do GTK."""
+        if chave in self._cofre_ocupado:
+            return
+        self._cofre_ocupado.add(chave)
+
+        def entregar(valor, erro):
+            self._cofre_ocupado.discard(chave)
+            if erro:
+                self.avisar(erro)
+            elif pronto:
+                pronto(valor)
+            return False
+
+        def trabalhar():
+            try:
+                valor, erro = tarefa(), None
+            except senhas.CofreIndisponivel as e:
+                valor, erro = None, str(e)
+            except Exception:  # mensagem original pode citar dado sensivel
+                valor, erro = None, "Cofre de senhas falhou. Nada foi feito."
+            self.GLib.idle_add(entregar, valor, erro)
+
+        threading.Thread(target=trabalhar, daemon=True).start()
 
     def oferecer_preencher(self, v):
         if eh_chess(v.get_uri()):
@@ -1699,33 +1877,36 @@ class Janela:
         if not onde or senhas.sessao_sem_senha(v.get_uri()):
             return  # Google/YouTube: sessao por cookie, nao senha guardada
 
+        def ainda_vale():
+            return v in self.partes and v is self.view and senhas.origem(v.get_uri()) == onde
+
+        def oferecer(usuarios):
+            # nao cobre uma pergunta de salvar que ainda esta aberta
+            if usuarios and ainda_vale() and not self.aviso.get_visible():
+                self.avisar(f"Senha salva para {onde}.",
+                            [(f"Preencher {u}", lambda u=u: self.preencher(v, onde, u))
+                             for u in usuarios[:3]])
+
         def respondeu(view, resultado):
             try:
                 tem = view.run_javascript_in_world_finish(resultado).get_js_value().to_boolean()
-                usuarios = self.cofre.usuarios(onde) if tem else []
-            except senhas.CofreIndisponivel as e:
-                self.avisar(str(e))
-                return
             except Exception:
                 return
-            # nao cobre uma pergunta de salvar que ainda esta aberta
-            if usuarios and view is self.view and not self.aviso.get_visible():
-                self.avisar(f"Senha salva para {onde}.",
-                            [(f"Preencher {u}", lambda u=u: self.preencher(view, onde, u))
-                             for u in usuarios[:3]])
+            if tem and ainda_vale():
+                self._no_cofre(("usuarios", onde), lambda: self.cofre.usuarios(onde), oferecer)
 
         v.run_javascript_in_world(senhas.TEM_CAMPO, MUNDO, None, respondeu)
 
     def preencher(self, v, onde, usuario):
         if senhas.origem(v.get_uri()) != onde:
             return
-        try:
-            senha = self.cofre.ler(onde, usuario)
-        except senhas.CofreIndisponivel as e:
-            self.avisar(str(e))
-            return
-        if senha:
-            v.run_javascript_in_world(senhas.script_preencher(onde, usuario, senha), MUNDO, None, None)
+
+        def injetar(senha):  # a aba pode ter navegado enquanto o cofre abria
+            if senha and v in self.partes and senhas.origem(v.get_uri()) == onde:
+                v.run_javascript_in_world(senhas.script_preencher(onde, usuario, senha),
+                                          MUNDO, None, None)
+
+        self._no_cofre(("ler", onde, usuario), lambda: self.cofre.ler(onde, usuario), injetar)
 
     def botao(self, texto, acao):
         b = self.Gtk.Button(label=texto)
@@ -1896,9 +2077,17 @@ class Janela:
             except Exception:
                 pass
 
+        ultimo = [0.0]
+
         def progresso(*_):
             if item["estado"] != "baixando":
                 return
+            # received-data dispara a cada bloco: stat() e redesenho no
+            # maximo 4 vezes por segundo, senao disputa com a interface
+            agora = time.monotonic()
+            if agora - ultimo[0] < 0.25:
+                return
+            ultimo[0] = agora
             atualizar_total()
             try:
                 fracao = baixando.get_estimated_progress()
@@ -1920,7 +2109,9 @@ class Janela:
         def escolher(d, sugerido):
             pasta = pasta_downloads()
             pasta.mkdir(parents=True, exist_ok=True)
-            destino = destino_livre(pasta, sugerido)
+            ocupados = {i.get("caminho") for i in self._downloads
+                        if i is not item and i.get("estado") == "baixando"}
+            destino = destino_livre(pasta, sugerido, ocupados)
             d.set_allow_overwrite(False)
             d.set_destination(destino.as_uri())
             item["nome"] = destino.name

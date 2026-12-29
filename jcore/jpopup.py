@@ -456,6 +456,7 @@ def alternar_mudo():
 # ══════════════════════════════════════════════════════════════════════════════
 #  Tk
 # ══════════════════════════════════════════════════════════════════════════════
+import _tkinter  # noqa: E402
 import tkinter as tk  # noqa: E402
 from tkinter import font as tkfont  # noqa: E402
 
@@ -784,11 +785,11 @@ class PainelCentral(PopupBase):
         self.cv.bind("<ButtonRelease-1>", self._ao_soltar)
         self.bind("<FocusOut>", self._perdeu_foco)
         h = self._redesenhar(force=True)
-        for i, nome in enumerate(self._blocos):              # entra em cascata; cliques já valem
-            self.anim.ir(nome, 180, lambda t, n=nome: self._mover_bloco(n, self.S(56) * (1 - t)),
-                         atraso=170 + i * 22)       # depois da gaveta: um movimento de cada vez
+        for i, nome in enumerate(self._blocos):     # cachoeira junto com a gaveta, sem pausa entre as duas
+            self.anim.ir(nome, 210, lambda t, n=nome: self._mover_bloco(n, self.S(72) * (1 - t)),
+                         atraso=30 + i * 38)
         self.abrir(W, h)
-        RADIOS.atualizar_async()
+        self.after(600, RADIOS.atualizar_async)     # nmcli/bluetoothctl só depois do movimento
         self.after(700, self._marcar_lidas)
         self._job = self.after(500, self._tick)
 
@@ -873,11 +874,23 @@ class PainelCentral(PopupBase):
             return
         self._dx = dx
         try:
-            self.cv.place_configure(x=dx)
-            self.update_idletasks()
             self._recortar()
+            self.cv.place_configure(x=dx)
+            self._pintar()
         except tk.TclError:
             pass
+
+    def _pintar(self):
+        """Pinta já o que o recorte acabou de revelar. Sem isto a caixa escura aparece um quadro
+        antes do conteúdo, porque o Expose só seria atendido depois."""
+        if self._involucro is not None:
+            self._d_recorte.sync()
+        self.update_idletasks()
+        self.winfo_pointerxy()             # ida e volta: os Expose já chegaram
+        for _ in range(50):
+            if not self.tk.dooneevent(_tkinter.WINDOW_EVENTS | _tkinter.DONT_WAIT):
+                break
+        self.update_idletasks()
 
     def _reposicionar(self, h):
         if h == self._h:
