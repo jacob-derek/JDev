@@ -25,6 +25,7 @@ class Tela:
         self.larg, self.p = larg, {}
 
     def ponto(self, x, y, cor):
+        x, y = round(x), round(y)
         if 0 <= x < self.larg and 0 <= y < ALT:
             self.p[x, y] = cor
 
