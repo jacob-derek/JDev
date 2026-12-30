@@ -60,8 +60,10 @@ except ImportError:
     BAR_FONT = 12
 try:  # a gatinha é opcional; sem os sprites a JBar continua funcionando normalmente
     import jcore.jcatsprite as jcat
+    import jcore.jsaude as jsaude
+    import jcore.jgata_hd as jhd
 except ImportError:
-    jcat = None
+    jcat = jsaude = jhd = None
 try:  # painel central e estado do JToast; sem o jpopup.py a barra segue só sem o sino
     import jcore.jpopup as jpopup
 except Exception as _exc:  # inclui ImportError de dependências do jpopup
@@ -103,7 +105,7 @@ def recarregar_paleta() -> bool:
     mudou = any(g[n] != v for n, v in novas.items())
     g.update(novas)
     BAR_BG, HOVER = DESK_BG, PILL_HOVER
-    StatusBar.COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
+    StatusBar.COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED, "S": CYAN}
     if jpopup is not None:
         try:
             jpopup.recarregar_paleta(tema)
@@ -751,9 +753,11 @@ class StatusBar(tk.Canvas):
         self.anim = janim.Animador(self)
         self._hora_itens, self._hora_txt = [], ""   # um item por caractere de HH:MM:SS
         self._ws_itens, self._ws_x, self._ws_alvo, self._ws_cy = (), None, None, 0
-        self.gato = (jcat.Gato(skin=os.environ.get("JGATO_SKIN", "gatinha").strip().lower())
+        skin = os.environ.get("JGATO_SKIN", "gatinha").strip().lower()
+        hd = skin == "gatinha" and os.environ.get("JGATO_HD", "1").strip() != "0"
+        self.gato = ((jhd.GataHD() if hd and jhd else jcat.Gato(skin=skin))
                      if (jcat and os.environ.get("JGATO", "1").strip() != "0") else None)
-        self.escala_gato = max(2, round(BAR_FONT / 6))
+        self.escala_gato = getattr(self.gato, "escala", max(2, round(BAR_FONT / 6)))
         self._livre = None        # (x1, x2): o maior espaço vazio da barra, onde a gata passeia
         self._gato_box = None
         self._gato_t = time.monotonic()
@@ -1260,6 +1264,8 @@ class StatusBar(tk.Canvas):
 
     COR_GATO = {"B": FG, "D": DIM, "E": DARK, "N": RED, "Z": CYAN, "H": RED}
 
+    _saude_t = 0.0
+
     def _desenhar_gato(self):
         self._pintar_gato()
         self._publicar_forma()
@@ -1274,6 +1280,8 @@ class StatusBar(tk.Canvas):
         # Reusa os retangulos do sprite: apagar e recriar cada pixel a cada
         # passo gerava centenas de eventos de dano por segundo no servidor X
         # (medido com TPC_DEBUG: JBar 90-360 eventos/s), afogando o compositor.
+        if hasattr(self.gato, "escala"):
+            return self._pintar_gata_hd()
         itens = getattr(self, "_gato_itens", None)
         if itens is None:
             itens = self._gato_itens = {}
@@ -1313,7 +1321,39 @@ class StatusBar(tk.Canvas):
             if chave not in vistos and self.itemcget(item, "state") != "hidden":
                 self.itemconfigure(item, state="hidden")
 
-        self._gato_box = (x0, topo, x0 + jcat.LARG * e, base)
+        self._gato_box = (x0, topo, x0 + g.largura * e, base)
+
+    def _pintar_gata_hd(self):
+        """Uma imagem por quadro em vez de mil retângulos (menos dano no X)."""
+        itens = getattr(self, "_gato_itens", None)
+        if itens is None:
+            itens = self._gato_itens = {}
+        self._formas_gato, self._gato_box = [], None
+        g = self.gato
+        if self.gato_no_dock or not g.visivel or not self._livre:
+            for item in itens.values():
+                self.itemconfigure(item, state="hidden")
+            return
+        pixels = g.pixels()
+        chave = frozenset(pixels)
+        cache = self.__dict__.setdefault("_gata_imgs", {})
+        if chave not in cache:
+            if len(cache) > 300:
+                cache.clear()
+            img, rects = tk.PhotoImage(master=self, width=g.largura, height=jhd.ALT), []
+            for x, y, n, c in jhd.faixas(pixels):
+                img.put(jhd.CORES[c], to=(x, y, x + n, y + 1))
+                rects.append((x, y, n, 1))
+            cache[chave] = (img, rects)
+        img, rects = cache[chave]
+        x0, topo = int(g.x), max(0, (self.HEIGHT - jhd.ALT) // 2)
+        self._formas_gato = [(x0 + x, topo + y, n, h) for x, y, n, h in rects]
+        self._gato_box = (x0, topo, x0 + g.largura, topo + jhd.ALT)
+        if "hd" not in itens:
+            itens["hd"] = self.create_image(x0, topo, anchor="nw", image=img, tags="gato")
+        else:
+            self.coords(itens["hd"], x0, topo)
+            self.itemconfigure(itens["hd"], image=img, state="normal")
 
     def _tick_gato(self):
         try:
@@ -1321,6 +1361,9 @@ class StatusBar(tk.Canvas):
             dt, self._gato_t = agora - self._gato_t, agora
             if self._livre and self._visivel:
                 tocando = bool((self.dados.get("play") or (None, False))[1])
+                if jsaude and agora - self._saude_t >= 5:
+                    self._saude_t = agora
+                    jsaude.atualizar(self.gato)
                 self.gato.passo(dt, self._livre[0], self._livre[1], self.escala_gato, tocando)
                 self._desenhar_gato()
             else:
@@ -1330,7 +1373,9 @@ class StatusBar(tk.Canvas):
             return
         except Exception:          # enfeite: nunca derruba a barra
             pass
-        self.job_gato = self.after(120, self._tick_gato)
+        # a detalhada anima a ~16 quadros/s; dormindo pode ir devagar
+        rapido = hasattr(self.gato, "escala") and self.gato.estado != "dorme"
+        self.job_gato = self.after(60 if rapido else 120, self._tick_gato)
 
     def _on_scroll(self, e, direcao):
         h = self._hit_em(e.x)

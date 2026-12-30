@@ -214,7 +214,11 @@ GATINHA_PEGA_B = [
 ]
 CORES_GATINHA = {"G": "#55555c", "K": "#c8894a", "M": "#8a5a36", "C": "#dcc6a2", "W": "#f4f0e6",
                  "F": "#2e2e34", "Y": "#f0b020", "N": "#b06a6a", "P": "#2a2a2f", "Z": "#7dcfff",
-                 "H": "#e0566a"}
+                 "H": "#e0566a", "S": "#8fd8ff"}
+
+# gorda: estado -> (coluna do tronco que se repete, primeira linha de corpo, enchimento da cabeça)
+ENGORDA = {"anda": (7, 4, ("....", "")), "senta": (10, 5, ("..", "..")),
+           "dorme": (8, 5, ("....", "")), "pega": (7, 5, ("..", ".."))}
 
 CORACAO = ["H.H", "HHH", ".H."]         # desenhado ACIMA da cabeça (linhas negativas)
 
@@ -250,6 +254,12 @@ class Gato:
         self.quadro_i = 0
         self.t_coracao = 0.0
         self._inicializado = False
+        self.quente = self.gorda = self.agitada = False   # ver jsaude.py
+        self.t_suor = 0.0
+
+    @property
+    def largura(self) -> int:
+        return LARG + (4 if self.gorda else 0)
 
     # ── comportamento ──
     def _mudar(self, estado: str) -> None:
@@ -259,7 +269,8 @@ class Gato:
 
     def _decidir(self, tocando: bool) -> None:
         if self.estado == "senta":
-            pesos = [("anda", 50), ("dorme", 0 if tocando else 30), ("senta", 20)]
+            sono = 0 if tocando or self.agitada or self.quente else 30
+            pesos = [("anda", 90 if self.agitada else 50), ("dorme", sono), ("senta", 20)]
         elif self.estado == "anda":
             pesos = [("senta", 70), ("anda", 30)]
         else:
@@ -301,7 +312,7 @@ class Gato:
     def passo(self, dt: float, x_min: float, x_max: float, escala: int = 2, tocando: bool = False) -> None:
         """Avança `dt` segundos dentro do espaço livre [x_min, x_max] (pixels de tela)."""
         dt = max(0.0, min(dt, 0.5))
-        lo, hi = x_min, x_max - LARG * escala
+        lo, hi = x_min, x_max - self.largura * escala
         if hi - lo < 8:                    # não cabe: some até haver espaço
             self.visivel = False
             return
@@ -312,14 +323,17 @@ class Gato:
         self.t_coracao = max(0.0, self.t_coracao - dt)
         self.t_estado -= dt
         self.t_anim += dt
-        if tocando and self.estado == "dorme":       # acordou com a música
+        self.t_suor = (self.t_suor + dt) % 1.2
+        if (tocando or self.agitada) and self.estado == "dorme":   # música ou RAM cheia acordam
             self._mudar("senta")
         intervalo = 0.25 if (tocando and self.estado == "senta") else INTERVALO[self.estado]
+        if self.agitada:
+            intervalo /= 2
         if self.t_anim >= intervalo:
             self.t_anim -= intervalo
             self.quadro_i ^= 1
         if self.estado == "anda":
-            self.x += self.dir * VELOCIDADE * dt
+            self.x += self.dir * VELOCIDADE * (2.5 if self.agitada else 1) * dt
             if self.x <= lo or self.x >= hi:
                 self.x = max(lo, min(hi, self.x))
                 self.dir = -self.dir
@@ -332,16 +346,29 @@ class Gato:
     def pixels(self) -> list[tuple[int, int, str]]:
         """(coluna, linha, letra) do quadro atual, já espelhado se estiver indo para a esquerda."""
         rows = SKINS[self.skin][self.estado][self.quadro_i]
+        if self.gorda:
+            c, corpo, (antes, depois) = ENGORDA[self.estado]
+            if self.estado == "anda":   # a barriga desce e encurta as pernas
+                rows = rows[:8] + [rows[7]] + rows[9:]
+            rows = [r[:c + 1] + r[c] * 4 + r[c + 1:] if y >= corpo else antes + r + depois
+                    for y, r in enumerate(rows)]
+        larg = self.largura
         out = []
         for y, linha in enumerate(rows):
             for x, ch in enumerate(linha):
                 if ch != ".":
-                    out.append((x if self.dir > 0 else LARG - 1 - x, y, ch))
+                    out.append((x if self.dir > 0 else larg - 1 - x, y, ch))
         if self.t_coracao > 0 and self.estado != "dorme":
-            col0 = 10 if self.dir > 0 else LARG - 13      # em cima da cabeça
+            col0 = larg - 6 if self.dir > 0 else 3        # em cima da cabeça
             subir = 1 if self.t_coracao > 1.0 else 0       # sobe um pouquinho enquanto some
             for y, linha in enumerate(CORACAO):
                 for x, ch in enumerate(linha):
                     if ch != ".":
                         out.append((col0 + x, y - 4 - subir, "H"))
+        if self.quente:   # duas gotas escorrendo, uma de cada lado, fora de fase
+            for lado, fase in ((larg - 2, 0.0), (larg - 9, 0.6)):
+                queda = int((self.t_suor + fase) % 1.2 / 0.3)
+                col = lado if self.dir > 0 else larg - 1 - lado
+                for y in (queda - 4, queda - 3):
+                    out = [p for p in out if p[:2] != (col, y)] + [(col, y, "S")]
         return out
