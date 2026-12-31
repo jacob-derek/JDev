@@ -45,6 +45,7 @@ try:
 except ImportError:
     jstatus = None
 
+import jcore.jfanim as jfanim
 import jcore.jfcore as jfcore
 from jcore import jsixel
 import jcore.jprotege as jprotege
@@ -609,6 +610,44 @@ AJUDA = [
 ]
 
 
+anim = jfanim.Anim(jtheme, jfcore.estilos(jtheme))
+_linhas: dict = {}          # linhas já montadas: cada quadro só recolore o que se mexe
+_linhas_de = None
+_previas: dict = {}         # prévias de texto/pasta já lidas
+_previa_tela = [None, [], None]     # chave, fragmentos, pedido de sixel
+
+
+def _linha(e, larg, sel, agora):
+    marcado, git = str(e.caminho) in S.marcados, S.git.get(e.nome)
+    if not anim.ligado:
+        return jfcore.linha(e, larg, sel, marcado, git, NERD, FALLBACK, agora)
+    chave = (id(e), larg, sel, marcado, git)
+    frags = _linhas.get(chave)
+    if frags is None:
+        if len(_linhas) > 600:
+            _linhas.clear()
+        frags = _linhas[chave] = jfcore.linha(e, larg, sel, marcado, git, NERD, FALLBACK, agora)
+    return frags
+
+
+def _linha_animada(i, e, larg, agora):
+    nasce = anim.nascimento(i - S.inicio)
+    if nasce is None:
+        return [("class:jf.row", " " * larg)]
+    recuo = anim.recuo if nasce else 0
+    frags = _linha(e, larg - recuo, i == S.indice, agora)
+    if nasce:
+        frags = [("class:jf.row", " " * recuo)] + [(f"{c} fg:{anim.dim}", t) for c, t in frags]
+    fundo = anim.fundo(i)
+    if fundo:
+        frags = [(f"{c} bg:{fundo}", t) for c, t in frags]
+    marca = anim.marcador(i, fundo or (anim.select if i == S.indice else anim.bg))
+    if marca and not nasce:
+        classe, texto = frags[0]
+        frags = [marca, (classe, "▍" if texto.startswith("▍") else " "), *frags[1:]]
+    return frags
+
+
 def gerar_ajuda():
     out = [("class:jf.titulo", "  Atalhos do JFiles   (qualquer tecla fecha)\n\n")]
     for a, b in AJUDA:
@@ -622,9 +661,12 @@ def gerar_ajuda():
 def gerar_corpo():
     if S.ajuda:
         return gerar_ajuda()
+    if anim.ligado:
+        anim.observar(S.pasta, S.itens, S.indice, min(altura_lista(), len(S.itens)))
     if not S.itens:
         txt = f"  nada casa com '{S.filtro}'\n" if S.filtro else "  (pasta vazia ou sem permissão)\n"
-        return [("class:jf.dim", txt)]
+        extra = anim.caixa_vazia() if anim.ligado and anim.cor and not S.filtro else []
+        return [("class:jf.dim", txt)] + extra
     alt, larg = altura_lista(), largura_lista()
     if S.indice < S.inicio:
         S.inicio = S.indice
@@ -633,10 +675,16 @@ def gerar_corpo():
     S.inicio = max(0, min(S.inicio, max(0, len(S.itens) - alt)))
     agora = time.time()
     saida = []
+    global _linhas_de
+    if _linhas_de is not S.itens:
+        _linhas.clear()
+        _linhas_de = S.itens
     for i in range(S.inicio, min(len(S.itens), S.inicio + alt)):
         e = S.itens[i]
-        frags = jfcore.linha(e, larg - 1, i == S.indice, str(e.caminho) in S.marcados,
-                             S.git.get(e.nome), NERD, FALLBACK, agora)
+        if anim.ligado:
+            frags = _linha_animada(i, e, larg - 1, agora)
+        else:
+            frags = _linha(e, larg - 1, i == S.indice, agora)
         h = _clicar(i)
         saida += [(c, t, h) for c, t in frags] + [("class:jf.row", "\n", h)]
     return saida[:-1]  # sem a última quebra de linha
@@ -761,6 +809,33 @@ def gerar_preview():
     e = atual()
     cols, _ = tamanho_terminal()
     pw, alt = max(10, cols - largura_lista() - 1), altura_lista()
+    if anim.ligado and anim.segurando() and _previa_tela[0] is not None:
+        previa.quer = _previa_tela[2]       # tecla segurada: nada de ler disco, segura a última
+        return _previa_tela[1]              # igual à anterior: o terminal não redesenha nada
+    chave = None
+    if e is not None and not S.info:
+        try:
+            st = e.caminho.stat()
+            chave = (str(e.caminho), st.st_mtime_ns, st.st_size, S.ocultos, pw, alt)
+        except OSError:
+            pass
+    sixel = (chave is not None and not e.pasta and e.caminho.suffix.lower() in jfcore.EXT_IMAGEM
+             and Image is not None and jsixel.suportado())
+    frags = None if sixel else _previas.get(chave) if chave else None
+    if frags is None:
+        frags = _montar_previa(e, pw, alt)
+        if chave and not sixel:
+            while len(_previas) >= 32:
+                _previas.pop(next(iter(_previas)))
+            _previas[chave] = frags
+    if not anim.ligado:
+        return frags
+    ident = (chave[0] if chave else (e and e.nome), S.info)
+    _previa_tela[:] = ident, frags, previa.quer
+    return frags
+
+
+def _montar_previa(e, pw, alt):
     if e is None:
         return [("class:jf.dim", " nada selecionado\n")]
     if S.info:
@@ -814,7 +889,8 @@ def gerar_status():
     elif atual() is not None:
         esq.append(("class:st.bar", " " + info_linha(atual())))
     dir_ = pilula("flag", f"{S.ordem}{'  ocultos' if S.ocultos else ''}") + [("class:st.bar", " ")]
-    dir_ += pilula("pos", f"{S.indice + 1 if S.itens else 0}/{len(S.itens)}")
+    cursor = f"{anim.cursor} " if anim.ligado and anim.cursor else ""
+    dir_ += pilula("pos", f"{cursor}{S.indice + 1 if S.itens else 0}/{len(S.itens)}")
     espaco = cols - _tam(dir_)
     if _tam(esq) > espaco:    # corta a mensagem em vez de empurrar as pílulas da direita
         txt = "".join(t for _, t in esq)
@@ -1190,6 +1266,17 @@ app.before_render += lambda _: previa.limpar_pedido()
 app.after_render += lambda _: previa.desenhar(app.renderer.output)
 
 
+def _proximo_quadro(_):
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    anim.agendar(loop, app.invalidate)
+
+
+app.after_render += _proximo_quadro
+
+
 # ── atualização automática ───────────────────────────────────────────────────
 # O mtime da pasta muda quando entra, sai ou é renomeado um arquivo (ex.: download do JClass).
 # Checar isso é quase de graça, então a lista acompanha o disco sem F5. O git roda fora do laço
@@ -1230,6 +1317,7 @@ async def vigiar_pasta():
 
 
 def iniciar_vigia():
+    anim.pendente = False       # voltou do shell/editor: o quadro do laço antigo se perdeu
     criar = getattr(app, "create_background_task", None)
     if criar is not None:
         criar(vigiar_pasta())
